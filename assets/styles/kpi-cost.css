@@ -1,0 +1,682 @@
+/* ==========================================================================
+   主内容
+   ========================================================================== */
+#dashboardContent {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: fadeIn 0.3s ease both;
+}
+
+#dashboardContent[hidden] {
+  display: none;
+}
+
+/* KPI：主指标 + 次指标 */
+.kpi-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kpi-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  contain: layout style;
+}
+
+.kpi-card:hover {
+  border-color: var(--border-strong);
+}
+
+.kpi-primary {
+  padding: 16px 18px 10px;
+}
+
+.kpi-secondary {
+  padding: 13px 16px 8px;
+}
+
+.kpi-hero {
+  background:
+    radial-gradient(420px 220px at 0% 0%, rgba(167, 139, 250, 0.22), transparent 68%),
+    radial-gradient(320px 180px at 100% 100%, rgba(56, 189, 248, 0.10), transparent 70%),
+    var(--glass-bg);
+  border-color: rgba(165, 139, 249, 0.34);
+}
+
+html[data-theme="light"] .kpi-hero {
+  background:
+    radial-gradient(440px 220px at 0% 0%, rgba(124, 58, 237, 0.15), transparent 68%),
+    radial-gradient(340px 180px at 100% 100%, rgba(14, 165, 233, 0.10), transparent 70%),
+    var(--glass-bg);
+  border-color: rgba(124, 58, 237, 0.30);
+}
+
+.kpi-hero:hover {
+  border-color: var(--accent-ring);
+}
+
+.kpi-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+}
+
+.kpi-title {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 顶部 KPI 周期环比（极简无框矢量箭头 + 数字，红涨绿跌） */
+.kpi-delta {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  cursor: default;
+}
+
+.kpi-delta[hidden] {
+  display: none;
+}
+
+.kpi-delta .delta-ico {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.kpi-delta.is-up,
+.kpi-delta.is-new {
+  color: #d44656;
+}
+
+html[data-theme="dark"] .kpi-delta.is-up,
+html[data-theme="dark"] .kpi-delta.is-new {
+  color: #f4727e;
+}
+
+.kpi-delta.is-down {
+  color: #158c63;
+}
+
+html[data-theme="dark"] .kpi-delta.is-down {
+  color: #35d298;
+}
+
+.kpi-delta.is-flat {
+  color: #71717a;
+}
+
+html[data-theme="dark"] .kpi-delta.is-flat {
+  color: #8f96a6;
+}
+
+.kpi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--dot, var(--accent));
+  flex-shrink: 0;
+}
+
+.kpi-value-wrap {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kpi-value {
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+  color: var(--text);
+}
+
+.kpi-primary .kpi-value {
+  font-size: clamp(24px, 2.2vw, 30px);
+}
+
+.kpi-hero .kpi-value {
+  background: var(--accent-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.kpi-secondary .kpi-value {
+  font-size: clamp(19px, 1.6vw, 22px);
+}
+
+.kpi-value .kpi-unit {
+  margin-left: 4px;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+
+.kpi-exact {
+  margin-top: 3px;
+  min-height: 16px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--num-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-secondary .kpi-exact {
+  font-size: 11.5px;
+}
+
+.kpi-exact.is-empty {
+  visibility: hidden;
+}
+
+.kpi-sub {
+  margin-top: 6px;
+  min-height: 18px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-sub .mix {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.kpi-sub .mix:last-child {
+  margin-right: 0;
+}
+
+.kpi-sub .mix i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.kpi-sub strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.kpi-sparkline {
+  margin-top: 6px;
+  height: 40px;
+  width: 100%;
+  min-width: 0;
+}
+
+.kpi-secondary .kpi-sparkline {
+  height: 30px;
+}
+
+.kpi-sparkline svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 预估费用紧凑横条（极简清爽方案 A：深炭主数值 + 柔和语义胶囊 + 色点对齐构成条） */
+.cost-strip {
+  --cost-seg-in: #51b7fe;
+  --cost-seg-cache: #35d298;
+  --cost-seg-out: #f2ba50;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  contain: layout style;
+}
+
+html[data-theme="dark"] .cost-strip {
+  --cost-seg-in: #51b7fe;
+  --cost-seg-cache: #35d298;
+  --cost-seg-out: #f2ba50;
+}
+
+.cost-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  background: var(--tile-bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.cost-strip-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.cost-strip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.cost-strip-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.cost-strip-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.cost-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cost-currency-group {
+  height: 30px;
+  padding: 2px;
+  border-radius: 8px;
+}
+
+.cost-currency-group .seg-btn {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+
+.cost-edit-btn {
+  height: 30px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 12px;
+  border-radius: 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.cost-edit-btn:hover {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.cost-cells {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.85fr) minmax(0, 0.9fr);
+}
+
+.cost-cell {
+  position: relative;
+  min-width: 0;
+  padding: 15px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cost-cell:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16%;
+  bottom: 16%;
+  width: 1px;
+  background: var(--border);
+}
+
+.cost-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.cost-cell-k {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cost-cell-v-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cost-cell-v-unit {
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.cost-cell-v {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cost-cell-unit {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cost-cell-unit[hidden] {
+  display: none;
+}
+
+/* 柔和语义胶囊（贴紧主数值右侧） */
+.cost-pill,
+.cost-cell-v-row .kpi-delta {
+  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.1;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+}
+
+.cost-pill[hidden],
+.cost-cell-v-row .kpi-delta[hidden] {
+  display: none;
+}
+
+.cost-cell-v-row .kpi-delta.is-up,
+.cost-cell-v-row .kpi-delta.is-new {
+  background: rgba(244, 114, 126, 0.12);
+  color: #d44656;
+}
+
+html[data-theme="dark"] .cost-cell-v-row .kpi-delta.is-up,
+html[data-theme="dark"] .cost-cell-v-row .kpi-delta.is-new {
+  background: rgba(244, 114, 126, 0.16);
+  color: #f4727e;
+}
+
+.cost-cell-v-row .kpi-delta.is-down,
+.cost-pill-saved {
+  background: rgba(53, 210, 152, 0.12);
+  border: 1px solid rgba(53, 210, 152, 0.24);
+  color: #158c63;
+}
+
+html[data-theme="dark"] .cost-cell-v-row .kpi-delta.is-down,
+html[data-theme="dark"] .cost-pill-saved {
+  background: rgba(53, 210, 152, 0.15);
+  border: 1px solid rgba(53, 210, 152, 0.28);
+  color: #4be0a8;
+}
+
+.cost-cell-v-row .kpi-delta.is-flat {
+  background: rgba(113, 113, 122, 0.12);
+  color: #71717a;
+}
+
+html[data-theme="dark"] .cost-cell-v-row .kpi-delta.is-flat {
+  background: rgba(143, 150, 166, 0.15);
+  color: #8f96a6;
+}
+
+.cost-cell-sub {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 第 3 栏：费用构成（加粗圆角分段条 + 色点对齐图例 + 双向悬停联动） */
+.cost-cell-mix {
+  gap: 8px;
+}
+
+.cost-mix-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.16s ease;
+}
+
+.cost-mix-hint[data-mix-tone="in"] {
+  color: var(--cost-seg-in);
+  font-weight: 600;
+}
+
+.cost-mix-hint[data-mix-tone="cache"] {
+  color: var(--cost-seg-cache);
+  font-weight: 600;
+}
+
+.cost-mix-hint[data-mix-tone="out"] {
+  color: var(--cost-seg-out);
+  font-weight: 600;
+}
+
+.cost-mix-bar {
+  display: flex;
+  align-items: center;
+  height: 7px;
+  border-radius: 999px;
+  background: transparent;
+  gap: 3px;
+}
+
+.cost-mix-bar.is-empty {
+  background: var(--grid);
+}
+
+.cost-mix-seg {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: width 0.2s ease, opacity 0.18s ease, transform 0.18s ease;
+}
+
+.cost-mix-seg[hidden] {
+  display: none;
+}
+
+.cost-mix-seg.seg-in {
+  background: var(--cost-seg-in);
+}
+
+.cost-mix-seg.seg-cache {
+  background: var(--cost-seg-cache);
+}
+
+.cost-mix-seg.seg-out {
+  background: var(--cost-seg-out);
+}
+
+.cost-mix-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cost-mix-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border-radius: 6px;
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.18s ease, background-color 0.16s ease;
+}
+
+.cost-mix-item:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.cost-mix-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.cost-mix-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cost-mix-item.is-in .cost-mix-dot {
+  background: var(--cost-seg-in);
+}
+
+.cost-mix-item.is-cache .cost-mix-dot {
+  background: var(--cost-seg-cache);
+}
+
+.cost-mix-item.is-out .cost-mix-dot {
+  background: var(--cost-seg-out);
+}
+
+.cost-mix-nums {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding-left: 13px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cost-mix-nums strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.cost-mix-nums span {
+  color: var(--muted);
+}
+
+/* 费用构成双向联动高亮状态 */
+.cost-cell-mix[data-active-mix="in"] .cost-mix-seg:not(.seg-in),
+.cost-cell-mix[data-active-mix="cache"] .cost-mix-seg:not(.seg-cache),
+.cost-cell-mix[data-active-mix="out"] .cost-mix-seg:not(.seg-out) {
+  opacity: 0.28;
+}
+
+.cost-cell-mix[data-active-mix="in"] .cost-mix-seg.seg-in,
+.cost-cell-mix[data-active-mix="cache"] .cost-mix-seg.seg-cache,
+.cost-cell-mix[data-active-mix="out"] .cost-mix-seg.seg-out {
+  transform: scaleY(1.3);
+}
+
+.cost-cell-mix[data-active-mix="in"] .cost-mix-item:not(.is-in),
+.cost-cell-mix[data-active-mix="cache"] .cost-mix-item:not(.is-cache),
+.cost-cell-mix[data-active-mix="out"] .cost-mix-item:not(.is-out) {
+  opacity: 0.42;
+}
+
+.cost-cell-mix[data-active-mix="in"] .cost-mix-item.is-in,
+.cost-cell-mix[data-active-mix="cache"] .cost-mix-item.is-cache,
+.cost-cell-mix[data-active-mix="out"] .cost-mix-item.is-out {
+  background: var(--surface-hover);
+}
+
+/* 同步按钮旋转状态 */
+.btn.is-syncing {
+  opacity: 0.8;
+  cursor: wait;
+}
+
+.btn.is-syncing .sync-icon {
+  animation: spin360 0.85s linear infinite;
+}
+
+@keyframes spin360 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+

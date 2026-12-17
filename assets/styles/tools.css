@@ -1,0 +1,318 @@
+/* ==========================================================================
+   工具用量分析区块（摘要条 + 功能构成网格卡片 + 抽屉工具分布）
+   ========================================================================== */
+.tools-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.tools-section-head {
+  align-items: center;
+  padding: 14px 20px;
+  background: var(--tile-bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.tools-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 2px 0;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.tools-rate-val.is-high,
+.tools-rate.is-high b { color: #158c63; }
+html[data-theme="dark"] .tools-rate-val.is-high,
+html[data-theme="dark"] .tools-rate.is-high b { color: #35d298; }
+
+.tools-rate-val.is-mid,
+.tools-rate.is-mid b { color: #b87314; }
+html[data-theme="dark"] .tools-rate-val.is-mid,
+html[data-theme="dark"] .tools-rate.is-mid b { color: #f2ba50; }
+
+.tools-rate-val.is-low,
+.tools-rate.is-low b { color: #d44656; }
+html[data-theme="dark"] .tools-rate-val.is-low,
+html[data-theme="dark"] .tools-rate.is-low b { color: #f4727e; }
+
+.tools-rate-val.is-muted,
+.tools-rate.is-muted b { color: var(--muted); }
+
+/* 主面板：上层功能构成网格 + 下层排行榜 */
+.tools-panel {
+  padding: 0;
+}
+
+.tools-mix {
+  padding: 18px 20px 18px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.tools-board {
+  padding: 16px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tools-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.tools-open-table {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* 功能构成：自适应等宽分类卡片（与「工作区排行」保持同源克制风格） */
+.tools-cat-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.tools-cat-grid[data-cols="1"] { grid-template-columns: minmax(0, 1fr); }
+.tools-cat-grid[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tools-cat-grid[data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tools-cat-grid[data-cols="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tools-cat-grid[data-cols="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+
+.tools-cat-card {
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: 13px 15px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-top: 2px solid color-mix(in srgb, var(--c, var(--accent)) 62%, transparent);
+  background: var(--tile-bg);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, opacity 0.14s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.tools-cat-card:hover {
+  border-color: var(--border-strong);
+  border-top-color: var(--c, var(--accent));
+  background: var(--surface-hover);
+  box-shadow: 0 10px 22px -14px rgba(0, 0, 0, 0.45);
+  transform: translateY(-2px);
+}
+
+.tools-cat-card.is-active {
+  border-color: var(--c, var(--accent));
+  background: color-mix(in srgb, var(--c, var(--accent)) 10%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c, var(--accent)) 32%, transparent);
+}
+
+.tools-cat-grid.has-active .tools-cat-card:not(.is-active) {
+  opacity: 0.45;
+}
+
+.tools-cat-grid.has-active .tools-cat-card:not(.is-active):hover,
+.tools-cat-grid.has-active .tools-cat-card:not(.is-active):focus-visible {
+  opacity: 1;
+}
+
+.tools-cat-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tools-cat-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tools-cat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tools-cat-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c, var(--accent));
+  flex-shrink: 0;
+}
+
+.tools-cat-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tools-cat-pct {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.tools-cat-meta {
+  margin-top: 3px;
+  padding-left: 14px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tools-cat-bar {
+  margin-top: 9px;
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--grid);
+  overflow: hidden;
+}
+
+.tools-cat-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--c, var(--accent));
+  opacity: 0.96;
+  transition: width 0.22s ease;
+}
+
+/* 共享标签与成功率胶囊（底部工具汇总表 & 抽屉复用） */
+.tool-cat-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tool-sr-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tool-sr-pill.is-high { background: rgba(53, 210, 152, 0.14); color: #158c63; }
+html[data-theme="dark"] .tool-sr-pill.is-high { background: rgba(53, 210, 152, 0.16); color: #6ee7be; }
+.tool-sr-pill.is-mid { background: rgba(242, 186, 80, 0.15); color: #b87314; }
+html[data-theme="dark"] .tool-sr-pill.is-mid { background: rgba(242, 186, 80, 0.16); color: #f8d07a; }
+.tool-sr-pill.is-low { background: rgba(244, 114, 126, 0.14); color: #d44656; }
+html[data-theme="dark"] .tool-sr-pill.is-low { background: rgba(244, 114, 126, 0.16); color: #f99aa3; }
+.tool-sr-pill.is-muted { background: var(--surface-3); color: var(--muted); }
+
+/* 抽屉内工具调用分布 */
+.drawer-tool-head { align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+
+.drawer-tool-title-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.drawer-tool-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.drawer-tool-summary[hidden] { display: none; }
+
+.drawer-tool-stat {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drawer-tool-k { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+.drawer-tool-v {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drawer-tool-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.drawer-tool-sub-row .drawer-model-sub { flex: 1; min-width: 0; }
+
+@media (max-width: 1080px) {
+  .tools-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tools-stats .speed-stat:nth-child(3) { border-left: none; }
+  .tools-stats .speed-stat:nth-child(n + 3) { border-top: 1px solid var(--border); }
+  .tools-cat-grid[data-cols="4"],
+  .tools-cat-grid[data-cols="5"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .tools-cat-grid[data-cols="3"],
+  .tools-cat-grid[data-cols="4"],
+  .tools-cat-grid[data-cols="5"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .drawer-tool-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tools-stats { grid-template-columns: minmax(0, 1fr); }
+  .tools-stats .speed-stat { border-left: none !important; border-top: 1px solid var(--border); }
+  .tools-stats .speed-stat:first-child { border-top: none; }
+  .tools-cat-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}

@@ -1,0 +1,27 @@
+# Normalize line endings across Windows, macOS, and Linux
+* text=auto eol=lf
+
+# Windows batch scripts MUST keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Shell scripts and source files MUST keep LF
+*.sh text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.sqlite binary
+*.db binary

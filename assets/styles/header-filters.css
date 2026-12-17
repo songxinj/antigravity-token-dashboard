@@ -1,0 +1,402 @@
+/* ==========================================================================
+   筛选条 / 分段切换控件 / 日历弹层
+   ========================================================================== */
+/* 筛选条：独立悬浮控制条；不设 backdrop-filter，避免 Chromium 嵌套毛玻璃导致子级下拉弹层穿透失效 */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+}
+
+.filter-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.filter-group-end {
+  margin-left: auto;
+}
+
+.filter-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* 通用分段切换组（兼容 .segmented 与历史 .seg-group） */
+.segmented,
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(30, 27, 75, 0.045);
+  border: 1px solid rgba(30, 27, 75, 0.08);
+  box-shadow: inset 0 1px 2px rgba(30, 27, 75, 0.04);
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+html[data-theme="dark"] .segmented,
+html[data-theme="dark"] .seg-group {
+  background: rgba(15, 17, 26, 0.65);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  outline: none;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.seg-btn:hover:not(.active) {
+  color: var(--text);
+  background: rgba(24, 24, 27, 0.045);
+}
+
+html[data-theme="dark"] .seg-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* 鼠标点击不显示焦点外框，仅键盘导航 (:focus-visible) 呈现柔和提示环 */
+.seg-btn:focus {
+  outline: none;
+}
+
+.seg-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent-ring);
+}
+
+.seg-btn.active {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 0 0 1px var(--accent-ring);
+}
+
+html[data-theme="dark"] .seg-btn.active {
+  background: linear-gradient(180deg, rgba(155, 138, 255, 0.22), rgba(118, 98, 246, 0.12));
+  color: #f4f1ff;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.10) inset, 0 4px 12px -4px rgba(118, 98, 246, 0.40), 0 0 0 1px var(--accent-ring);
+}
+
+.seg-btn.active:focus-visible {
+  box-shadow: 0 1px 3px rgba(30, 27, 75, 0.10), 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent-ring);
+}
+
+html[data-theme="dark"] .seg-btn.active:focus-visible {
+  box-shadow: 0 0 0 1px var(--accent-ring), 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent-ring);
+}
+
+.custom-date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.date-field-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.date-field {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  width: 134px;
+  padding: 0 3px 0 9px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.date-field:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.date-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.date-field.is-invalid {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(244, 114, 126, 0.22);
+}
+
+.date-text-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  padding: 0;
+}
+
+.date-text-input::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.date-cal-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.date-cal-btn:hover,
+.date-field-wrap.open .date-cal-btn {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.date-error {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 2px;
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--danger);
+  white-space: nowrap;
+  z-index: 45;
+  pointer-events: none;
+}
+
+.date-error[hidden] {
+  display: none;
+}
+
+.date-sep {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 日历弹层 */
+.calendar-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 276px;
+  max-width: calc(100vw - 24px);
+  z-index: 95;
+  padding: 12px;
+  animation: popoverSlideIn 0.14s ease both;
+}
+
+.calendar-popover[hidden] {
+  display: none;
+}
+
+.cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cal-nav-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.cal-nav-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.cal-title-btn {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.cal-title-btn:hover {
+  background: var(--row-hover);
+  border-color: var(--border);
+}
+
+.cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 4px;
+}
+
+.cal-weekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 3px 0;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 3px;
+}
+
+.cal-day {
+  position: relative;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.cal-day:hover {
+  background: var(--row-hover);
+}
+
+.cal-day.is-other-month {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.cal-day.is-out-of-data:not(.is-selected):not(.is-in-range) {
+  color: var(--muted);
+  opacity: 0.45;
+}
+
+.cal-day.is-today {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  font-weight: 650;
+}
+
+.cal-day.is-in-range {
+  background: var(--accent-soft);
+  border-radius: 0;
+}
+
+/* 选中端点：先定义通用圆角，再以更高特异性覆盖范围起止端的内侧直角 */
+.cal-day.is-selected {
+  background: var(--accent-strong);
+  color: var(--on-accent);
+  font-weight: 700;
+  border-radius: 8px;
+  z-index: 1;
+}
+
+.cal-day.is-selected.is-range-start:not(.is-range-end) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.cal-day.is-selected.is-range-end:not(.is-range-start) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.cal-day.is-kbd-focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.cal-ym-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cal-year-grid,
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.cal-month-grid {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.cal-ym-btn {
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.cal-ym-btn:hover {
+  background: var(--row-hover);
+  border-color: var(--border);
+}
+
+.cal-ym-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  font-weight: 650;
+}
+
+.cal-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

@@ -1,0 +1,167 @@
+/* ==========================================================================
+   输出速度区块与模型速度排行
+   ========================================================================== */
+.speed-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.section-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+/* 一级区块标题：略大的渐变色块，与卡片内 .chart-title 的小色块形成层级 */
+.section-title::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  background: var(--accent-grad);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 12px rgba(157, 140, 255, 0.45);
+  margin: 0 10px 0 2px;
+  vertical-align: 1px;
+}
+
+.info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.info-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.info-btn:hover,
+.info-wrap.is-open .info-btn {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.info-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 310px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+  z-index: 50;
+  display: none;
+  animation: popoverSlideIn 0.14s ease both;
+}
+
+.info-popover[hidden] {
+  display: none;
+}
+
+.info-wrap.is-open .info-popover:not([hidden]) {
+  display: block;
+}
+
+.speed-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 2px 0;
+  overflow: hidden;
+}
+
+.speed-stat {
+  min-width: 0;
+  padding: 15px 18px;
+  border-left: 1px solid var(--border);
+  transition: background-color 0.14s ease;
+}
+
+.speed-stat:hover {
+  background: var(--row-hover);
+}
+
+.speed-stat:first-child {
+  border-left: none;
+}
+
+.speed-stats .speed-stat:first-child {
+  background: radial-gradient(240px 140px at 0% 0%, var(--accent-soft), transparent 76%);
+}
+
+.speed-stat-k {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.speed-stat-v {
+  margin-top: 5px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  white-space: nowrap;
+}
+
+.speed-stat-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 模型速度排行：前 10 名分两栏（共享刻度），名称与档位完整显示 */
+.speed-models-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 28px;
+}
+
+.speed-models-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.speed-models-grid .chart-body {
+  min-height: 0;
+}
+
+.speed-models-grid .chart-body[hidden] {
+  display: none;
+}

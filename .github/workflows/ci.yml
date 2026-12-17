@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify cross-platform script line endings
+        shell: python
+        run: |
+          from pathlib import Path
+          sh = Path("refresh.sh").read_bytes()
+          bat = Path("refresh.bat").read_bytes()
+          assert b"\r\n" not in sh, "refresh.sh must use LF line endings"
+          assert b"\r\n" in bat, "refresh.bat must use CRLF line endings"
+          print("Line endings OK")
+
+      - name: Python syntax check
+        shell: python
+        run: |
+          import py_compile
+          from pathlib import Path
+          files = sorted(
+              p for p in Path(".").rglob("*.py")
+              if "__pycache__" not in p.parts
+          )
+          for f in files:
+              py_compile.compile(str(f), doraise=True)
+          print(f"Compiled {len(files)} Python files cleanly")
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Node.js syntax check
+        shell: python
+        run: |
+          import subprocess
+          from pathlib import Path
+          files = sorted(Path("assets").rglob("*.js"))
+          for f in files:
+              subprocess.run(["node", "--check", str(f)], check=True)
+          print(f"Checked {len(files)} JS files cleanly")
+
+      - name: Run frontend unit & UI tests
+        run: node --test tests/test_frontend.mjs tests/test_frontend_ui.mjs

@@ -1,0 +1,396 @@
+/* ==========================================================================
+   明细表容器 / 双 Tab 切换 / 搜索 / 表格骨架与分页
+   ========================================================================== */
+.table-section {
+  min-width: 0;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  contain: layout style;
+}
+
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.table-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 同卡双 Tab（会话排行 | 模型汇总） */
+.table-tabs {
+  padding: 3px;
+  border-radius: 10px;
+  gap: 3px;
+}
+
+.table-tabs .table-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7.5px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.table-tabs .table-tab.active {
+  font-weight: 650;
+  color: var(--accent);
+}
+
+html[data-theme="dark"] .table-tabs .table-tab.active {
+  color: var(--focus);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  background: rgba(24, 24, 27, 0.06);
+  color: var(--muted);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+html[data-theme="dark"] .tab-count {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+.table-tab.active .tab-count {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+html[data-theme="dark"] .table-tab.active .tab-count {
+  background: rgba(165, 139, 249, 0.22);
+  color: var(--focus);
+}
+
+#convTablePanel[hidden],
+#modelTablePanel[hidden],
+#toolTablePanel[hidden] {
+  display: none;
+}
+
+#convTablePanel,
+#modelTablePanel,
+#toolTablePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: opacity 0.16s ease;
+}
+
+#convTablePanel.is-loading .table-wrap {
+  opacity: 0.62;
+  pointer-events: none;
+}
+
+.model-table-foot {
+  padding-top: 2px;
+}
+
+.table-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.search-input {
+  width: 280px;
+  max-width: 72vw;
+  height: 34px;
+  padding: 0 30px 0 32px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.search-input::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.search-input:hover {
+  border-color: var(--border-strong);
+}
+
+.search-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.search-clear {
+  position: absolute;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: var(--surface-3);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.search-clear:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.search-clear[hidden] {
+  display: none;
+}
+
+/* 桌面端使用 overflow-x: clip 以保留视口级 sticky 表头；窄视口 (<=1200px) 在 nav-responsive.css 切为内部滚动容器 */
+.table-wrap {
+  width: 100%;
+  overflow-x: clip;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.conv-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 980px;
+  font-size: 13px;
+}
+
+.conv-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 11px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--border);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.conv-table thead tr:first-child th:first-child {
+  border-top-left-radius: 11px;
+}
+
+.conv-table thead tr:first-child th:last-child {
+  border-top-right-radius: 11px;
+}
+
+.conv-table th.col-num,
+.conv-table td.col-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.conv-table th.sortable {
+  cursor: pointer;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.conv-table th.sortable:hover {
+  color: var(--text);
+}
+
+.conv-table th.active-sort {
+  color: var(--accent);
+}
+
+.sort-ind {
+  display: inline-block;
+  width: 10px;
+  margin-left: 3px;
+  font-size: 10px;
+  opacity: 0.8;
+}
+
+.conv-table th.active-sort.asc .sort-ind::after {
+  content: "▲";
+}
+
+.conv-table th.active-sort.desc .sort-ind::after {
+  content: "▼";
+}
+
+.conv-table th.sortable:not(.active-sort) .sort-ind::after {
+  content: "⇅";
+  opacity: 0.4;
+}
+
+.conv-table tbody tr {
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.conv-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.conv-table tbody tr:hover {
+  background: var(--row-hover);
+  box-shadow: inset 2px 0 0 var(--accent-ring);
+}
+
+.conv-table tbody tr.row-active {
+  background: var(--row-selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.conv-table td {
+  padding: 10px 12px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.table-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.table-empty[hidden] {
+  display: none;
+}
+
+/* 分页栏 */
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pagination-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pagination-info {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.page-size-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.page-size-select {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.page-size-select:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.page-size-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.page-btn {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, filter 0.12s ease;
+}
+
+.page-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.page-btn.active {
+  background: var(--btn-grad);
+  border-color: transparent;
+  color: var(--on-accent);
+  font-weight: 700;
+  box-shadow: 0 4px 12px -4px rgba(124, 92, 240, 0.45);
+}
+
+.page-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.page-ellipsis {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}

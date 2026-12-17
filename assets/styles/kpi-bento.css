@@ -1,0 +1,237 @@
+/* ==========================================================================
+   KPI Bento 非对称布局 + 次级指标面板化 + 费用条细节增强
+   ========================================================================== */
+
+.kpi-grid-primary {
+  grid-template-columns: minmax(0, 1.45fr) repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-primary {
+  padding: 18px 20px 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kpi-primary:hover {
+  transform: translateY(-2px);
+}
+
+.kpi-hero {
+  padding: 20px 22px 12px;
+}
+
+.kpi-primary .kpi-value {
+  font-size: clamp(25px, 2.1vw, 31px);
+}
+
+.kpi-hero .kpi-value {
+  font-size: clamp(32px, 2.9vw, 42px);
+  line-height: 1.06;
+  background: var(--accent-grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.kpi-hero .kpi-sparkline {
+  height: 64px;
+}
+
+.kpi-primary .kpi-value-wrap {
+  margin-top: 10px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kpi-primary .kpi-exact {
+  margin-top: 0;
+  min-height: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--num-sub);
+  flex-shrink: 1;
+  text-align: right;
+}
+
+.kpi-primary .kpi-exact.is-empty,
+.kpi-secondary .kpi-exact.is-empty {
+  display: none;
+}
+
+.kpi-primary .kpi-sub {
+  margin-top: 10px;
+  margin-bottom: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.kpi-primary .kpi-sparkline {
+  margin-top: auto;
+}
+
+.kpi-dot {
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--dot, var(--accent)) 22%, transparent);
+}
+
+/* 仅深色模式下保留极克制的顶边微光，亮色模式保持纯白洁净卡片，避免脏晕 */
+.kpi-primary[data-kpi="total"] { --kc: var(--c-total); }
+.kpi-primary[data-kpi="requests"] { --kc: var(--c-requests); }
+.kpi-primary[data-kpi="conversations"] { --kc: var(--c-convs); }
+.kpi-primary[data-kpi="cacheRate"] { --kc: var(--c-rate); }
+
+html[data-theme="dark"] .kpi-primary::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, transparent 14%, color-mix(in srgb, var(--kc, var(--accent)) 52%, transparent) 50%, transparent 86%) top / 100% 1px no-repeat;
+  opacity: 0.85;
+  transition: opacity 0.2s ease;
+}
+
+html[data-theme="dark"] .kpi-primary:hover::before {
+  opacity: 1;
+}
+
+/* 次级 5 指标合并为一块克制的指标带，与上方主卡片保持清晰节奏 */
+.kpi-grid-secondary {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 8px 24px -18px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+html[data-theme="light"] .kpi-grid-secondary {
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+  box-shadow: var(--shadow-card);
+}
+
+.kpi-grid-secondary .kpi-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 14px 16px 10px;
+  transition: background-color 0.16s ease;
+}
+
+.kpi-grid-secondary .kpi-card:hover {
+  background: var(--row-hover);
+  box-shadow: none;
+}
+
+.kpi-grid-secondary .kpi-card.kpi-clickable {
+  cursor: pointer;
+}
+
+.kpi-grid-secondary .kpi-card.kpi-clickable .kpi-value,
+.kpi-grid-secondary .kpi-card.kpi-clickable .kpi-delta {
+  cursor: pointer;
+}
+
+.kpi-grid-secondary .kpi-card.kpi-clickable:hover .kpi-title {
+  color: var(--text);
+}
+
+.kpi-grid-secondary .kpi-card.kpi-clickable:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.kpi-grid-secondary .kpi-card + .kpi-card {
+  border-left: 1px solid var(--border);
+}
+
+.kpi-secondary .kpi-value-wrap {
+  margin-top: 8px;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kpi-secondary .kpi-exact {
+  margin-top: 0;
+  min-height: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--num-sub);
+  flex-shrink: 1;
+  text-align: right;
+}
+
+.kpi-secondary .kpi-sub {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.kpi-secondary .kpi-sparkline {
+  margin-top: 8px;
+}
+
+/* 费用条细节增强 */
+.cost-cell-primary {
+  background: radial-gradient(320px 180px at 0% 0%, var(--accent-soft), transparent 76%);
+}
+
+.cost-cell-primary .cost-cell-v {
+  font-size: 25px;
+  letter-spacing: -0.03em;
+}
+
+.cost-mix-bar {
+  height: 10px;
+  gap: 3px;
+}
+
+.cost-mix-seg {
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+@media (max-width: 1080px) {
+  .kpi-grid-primary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .kpi-hero {
+    grid-column: 1 / -1;
+  }
+
+  .kpi-grid-secondary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kpi-grid-secondary .kpi-card:nth-child(odd) {
+    border-left: none;
+  }
+
+  .kpi-grid-secondary .kpi-card:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+
+  .kpi-grid-secondary .kpi-card:nth-child(5) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .kpi-grid-primary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .kpi-grid-secondary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

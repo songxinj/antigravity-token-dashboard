@@ -1,0 +1,221 @@
+/* ==========================================================================
+   会话排行与模型汇总表单元格样式 / 徽标 / 双行数值
+   ========================================================================== */
+.model-summary-table .col-model-name {
+  min-width: 210px;
+}
+
+.model-summary-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--text);
+  max-width: 250px;
+}
+
+.model-summary-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rate-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 68px;
+}
+
+.rate-val {
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.rate-bar {
+  width: 64px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--grid);
+  overflow: hidden;
+}
+
+.rate-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.rate-bar-fill.is-high {
+  background: var(--c-requests);
+}
+
+.rate-bar-fill.is-mid {
+  background: var(--accent);
+}
+
+.rate-bar-fill.is-low {
+  background: var(--warn);
+}
+
+.model-speed-cell,
+.model-cost-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  line-height: 1.25;
+}
+
+.model-speed-main,
+.model-cost-main {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.model-speed-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.model-cost-saved {
+  font-size: 11px;
+  color: #158c63;
+  white-space: nowrap;
+}
+
+html[data-theme="dark"] .model-cost-saved {
+  color: #35d298;
+}
+
+.dual-num {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.25;
+}
+
+.dual-main {
+  font-weight: 550;
+  color: var(--text);
+}
+
+.dual-sub {
+  font-size: 11px;
+  color: var(--num-sub);
+  font-weight: 400;
+}
+
+.cell-total .dual-main {
+  font-weight: 700;
+}
+
+.cell-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 320px;
+  min-width: 180px;
+}
+
+.cell-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+  min-width: 0;
+}
+
+.badge-subagent,
+.badge-agent,
+.badge-subcount {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.badge-subagent {
+  color: var(--warn);
+  background: rgba(242, 186, 80, 0.13);
+  border: 1px solid rgba(242, 186, 80, 0.34);
+}
+
+html[data-theme="light"] .badge-subagent {
+  background: rgba(184, 115, 20, 0.09);
+  border-color: rgba(184, 115, 20, 0.28);
+}
+
+.badge-subcount {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  font-weight: 550;
+}
+
+html[data-theme="dark"] .badge-subcount {
+  color: #ddd4ff;
+}
+
+.badge-agent {
+  color: var(--text-2);
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  font-weight: 500;
+}
+
+.cell-ws {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+
+.cell-model {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  background: var(--tile-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.model-chip .model-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.model-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-speed {
+  color: var(--text-2);
+}
+
+.cell-time {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}

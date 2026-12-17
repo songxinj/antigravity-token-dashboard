@@ -1,0 +1,27 @@
+# Local personal token usage data & incremental cache (DO NOT share or commit)
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Python bytecode, virtualenvs & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Local secrets & logs
+.env
+.env.*
+*.log
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.tmp
+.vscode/
+.idea/

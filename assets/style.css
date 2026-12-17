@@ -1,0 +1,284 @@
+/* ==========================================================================
+   Antigravity Token Dashboard - 基础样式层
+   精致玻璃拟态：深邃极光背景、半透明毛玻璃卡片、精确数字（深/亮双主题，完全离线）
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--bg);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  color: var(--text);
+  font-family: "Inter", "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+body {
+  background: transparent;
+  transition: color 0.2s ease;
+}
+
+/* 极光渐变背景与柔和透视网格 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--aurora);
+}
+
+/* 精致点阵背景纹理（替代硬朗网格线，更具现代仪表盘质感） */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--grid-pattern-color) 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse 78% 58% at 50% 0%, #000 0%, transparent 100%);
+  mask-image: radial-gradient(ellipse 78% 58% at 50% 0%, #000 0%, transparent 100%);
+}
+
+::selection {
+  background: var(--accent-ring);
+  color: var(--text);
+}
+
+/* 细窄低调的滚动条，避免系统默认粗滚动条破坏深色界面 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
+}
+
+/* 弹框 / 抽屉打开时锁定背景页滚动，并配合 JS 补偿滚动条宽度防横向抖动 */
+html.is-overlay-open,
+body.is-overlay-open {
+  overflow: hidden !important;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* 统一键盘焦点样式（.seg-btn 由 header-filters.css 单独定义柔和焦点环） */
+.btn:focus-visible,
+.select-trigger:focus-visible,
+.date-cal-btn:focus-visible,
+.search-input:focus-visible,
+.search-clear:focus-visible,
+.info-btn:focus-visible,
+.drawer-close:focus-visible,
+.drawer-back:focus-visible,
+.page-btn:focus-visible,
+.link-btn:focus-visible,
+.cal-day:focus-visible,
+.cal-nav-btn:focus-visible,
+.cal-title-btn:focus-visible,
+.cal-ym-btn:focus-visible,
+.custom-checkbox:focus-visible,
+.ws-tile:focus-visible,
+.qnav-btn:focus-visible,
+.qnav-top-btn:focus-visible,
+.pricing-input:focus-visible,
+.pricing-rate-input:focus-visible,
+.pricing-search-input:focus-visible,
+.drawer-sub-row:focus-visible,
+.conv-table th.sortable:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.conv-table tbody tr:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* 主体容器 */
+.app-shell {
+  position: relative;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px 28px 88px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+#kpiGrid,
+#trendSection,
+#toolsSection,
+#workspaceSection,
+#heatmapSection,
+#speedSection,
+#tableSection {
+  scroll-margin-top: 16px;
+}
+
+.card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+  border-color: var(--glass-border-hover);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.glass-popover {
+  background: var(--glass-popover);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-popover);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-popover {
+    background: var(--surface);
+  }
+}
+
+@keyframes popoverSlideIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ==========================================================================
+   空状态
+   ========================================================================== */
+.empty-state {
+  padding: 52px 28px;
+  text-align: center;
+  max-width: 660px;
+  width: 100%;
+  margin: 28px auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  animation: fadeIn 0.3s ease both;
+}
+
+.empty-state[hidden] {
+  display: none;
+}
+
+.empty-icon {
+  color: var(--accent);
+}
+
+.empty-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.empty-desc {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.75;
+  max-width: 540px;
+}
+
+.empty-desc code,
+.modal-desc code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.empty-upload-box {
+  margin-top: 8px;
+  width: 100%;
+  max-width: 440px;
+  padding: 24px 20px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--border-strong);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.empty-upload-box:hover,
+.empty-upload-box.drag-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 3px rgba(165, 139, 249, 0.10), var(--glow-accent);
+}
+
+.empty-upload-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+

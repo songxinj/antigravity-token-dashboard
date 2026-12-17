@@ -1,0 +1,348 @@
+/* ==========================================================================
+   底部悬浮导览条 / 滚动条 / 响应式与减动效规则
+   ========================================================================== */
+.quick-nav-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 4px;
+  max-width: calc(100vw - 20px);
+  border-radius: 999px;
+  background: var(--glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+html[data-theme="light"] .quick-nav-dock {
+  background: var(--glass-strong);
+  border-color: var(--border-strong);
+  box-shadow: 0 10px 26px -10px rgba(24, 24, 27, 0.16), 0 2px 6px rgba(24, 24, 27, 0.05);
+}
+
+.quick-nav-dock[hidden] {
+  display: none;
+}
+
+.quick-nav-dock.is-obscured {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(10px);
+}
+
+.quick-nav-indicator {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+html[data-theme="dark"] .quick-nav-indicator {
+  background: var(--accent-soft);
+}
+
+.quick-nav-indicator.is-instant {
+  transition: none !important;
+}
+
+.qnav-btn {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.18s ease;
+}
+
+.qnav-btn:hover {
+  color: var(--text);
+  background: var(--row-hover);
+}
+
+.qnav-btn.is-active {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.qnav-btn.is-active:hover {
+  background: transparent;
+}
+
+html[data-theme="dark"] .qnav-btn.is-active {
+  background: transparent;
+  color: var(--text);
+}
+
+.qnav-sep {
+  position: relative;
+  z-index: 1;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--border-strong);
+  flex-shrink: 0;
+}
+
+.qnav-top-btn {
+  position: relative;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.qnav-top-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+html[data-theme="dark"] .qnav-top-btn:hover {
+  color: var(--text);
+}
+
+/* 滚动条样式统一见 style.css */
+
+/* ==========================================================================
+   响应式
+   ========================================================================== */
+@media (max-width: 1360px) {
+  .filter-bar {
+    gap: 8px 10px;
+  }
+  .filter-group {
+    gap: 6px;
+  }
+  .seg-btn {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+  .table-tabs .table-tab {
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+  .date-field {
+    width: 124px;
+    padding: 0 2px 0 8px;
+  }
+  .date-text-input {
+    font-size: 12px;
+  }
+  .select-trigger {
+    min-width: 126px;
+    max-width: 180px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .speed-models-grid {
+    gap: 4px 20px;
+  }
+  /* 窄视口下启用表格双向滚动容器，同时在容器内保持 thead sticky 生效 */
+  .table-wrap {
+    overflow: auto;
+    max-height: min(72vh, 680px);
+  }
+}
+
+@media (max-width: 1080px) {
+  .cost-cells {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cost-cell:nth-child(3)::before {
+    display: none;
+  }
+  .cost-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
+  }
+  .charts-grid-a {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .speed-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .speed-stat:nth-child(4) {
+    border-left: none;
+  }
+  .speed-stat:nth-child(n + 4) {
+    border-top: 1px solid var(--border);
+  }
+  .filter-group-end {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 1024px) {
+  .ws-grid[data-cols="3"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .heatmap-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .heatmap-insights {
+    padding: 14px 16px;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 760px) {
+  .speed-models-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .drawer-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .app-shell {
+    padding: 12px 12px 78px;
+    gap: 12px;
+  }
+  .quick-nav-dock {
+    bottom: 12px;
+    height: 36px;
+    padding: 3px;
+    gap: 1px;
+  }
+  .quick-nav-indicator {
+    top: 3px;
+    height: 28px;
+  }
+  .qnav-btn {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+  .qnav-sep {
+    margin: 0 2px;
+  }
+  .qnav-top-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .toast-box {
+    bottom: 60px;
+  }
+  .topbar {
+    padding: 0;
+    gap: 10px;
+  }
+  .filter-bar {
+    padding: 10px;
+  }
+  .date-field {
+    width: 140px;
+  }
+  .select-trigger {
+    min-width: 150px;
+  }
+  .ws-grid[data-cols="2"],
+  .ws-grid[data-cols="3"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .speed-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .speed-stat {
+    border-left: none !important;
+    border-top: 1px solid var(--border);
+  }
+  .speed-stat:nth-child(-n + 2) {
+    border-top: none;
+  }
+  .search-input {
+    width: 100%;
+  }
+  .split-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cost-cells {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cost-cell::before {
+    display: none;
+  }
+  .cost-cell {
+    border-top: 1px solid var(--border);
+  }
+  .cost-cell:first-child {
+    border-top: none;
+  }
+  .cost-strip-head {
+    padding: 10px 14px;
+  }
+  .cost-cell {
+    padding: 12px 14px;
+  }
+  .pricing-toolbar-right {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .pricing-search-wrap {
+    flex: 1 1 140px;
+  }
+  .drawer-ctx-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .topbar-actions .btn span:not(.theme-icon):not(.sr-only):not(.auto-sync-dot) {
+    display: none;
+  }
+  .auto-sync-btn {
+    padding: 0 8px;
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 直接关闭动画与过渡（不使用 0.01ms 过渡，避免 visibility 等离散属性依赖过渡时钟） */
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  /* 保留底部导览条主动点击时的轻柔滑动指示器（避免 Windows 关闭系统动画时显得生硬） */
+  .quick-nav-indicator:not(.is-instant) {
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease !important;
+  }
+}
