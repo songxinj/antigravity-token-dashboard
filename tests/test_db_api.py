@@ -637,9 +637,12 @@ class DbAndQueryEngineTests(unittest.TestCase):
 
     def test_dst_iana_zoneinfo_cross_boundary_and_pop_parity(self) -> None:
         """America/New_York querying Oct EDT single day from Nov EST must not shift day/hour or double PoP."""
-        from zoneinfo import ZoneInfo
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-        ny = ZoneInfo("America/New_York")
+        try:
+            ny = ZoneInfo("America/New_York")
+        except ZoneInfoNotFoundError:
+            self.skipTest("IANA tzdata unavailable in this Python environment")
         ts_oct14_10 = int(datetime(2026, 10, 14, 10, 0, 0, tzinfo=ny).timestamp())  # EDT (UTC-4)
         ts_oct15_00 = int(datetime(2026, 10, 15, 0, 0, 0, tzinfo=ny).timestamp())   # EDT 00:00
         ts_oct15_09 = int(datetime(2026, 10, 15, 9, 30, 0, tzinfo=ny).timestamp())  # EDT 09:30

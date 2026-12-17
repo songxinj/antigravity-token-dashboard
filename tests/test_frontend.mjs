@@ -105,7 +105,8 @@ function createSandbox(extraFiles = []) {
     URLSearchParams,
     setTimeout: (fn, ms) => {
       const t = setTimeout(fn, ms);
-      if (t && typeof t.unref === 'function') t.unref();
+      // Only unref long background timers (e.g. auto-sync); short test timers must keep the event loop alive on Node 22.
+      if (t && typeof t.unref === 'function' && Number(ms) >= 500) t.unref();
       return t;
     },
     clearTimeout,
