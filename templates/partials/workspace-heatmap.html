@@ -1,0 +1,39 @@
+<section class="chart-card card workspace-card" id="workspaceSection" aria-label="工作区排行">
+  <div class="chart-header">
+    <div>
+      <h2 class="chart-title">工作区排行</h2>
+      <p class="chart-sub" id="workspacesSub">按总 Token 排名 · 点击可筛选</p>
+    </div>
+    <button type="button" class="link-btn chart-action-btn" id="wsToggleAllBtn" aria-expanded="false" hidden>查看全部</button>
+  </div>
+  <div class="ws-grid-wrap" id="chartWorkspaces"></div>
+</section>
+
+<section class="chart-card card heatmap-card" id="heatmapSection" aria-label="时段活跃热力图">
+  <div class="chart-header">
+    <div>
+      <div class="heatmap-title-row">
+        <h2 class="chart-title">时段活跃热力图</h2>
+        <span class="meta-pill tabular-nums" id="heatmapScopePill" hidden></span>
+      </div>
+      <p class="chart-sub" id="heatmapSub">按本地时间 星期 × 小时 聚合 Token 总量</p>
+    </div>
+    <div class="chart-header-tools">
+      <div class="segmented segmented-xs" id="heatmapScopeGroup" role="group" aria-label="热力图时间范围">
+        <button type="button" class="seg-btn seg-btn-xs active" data-heatmap-scope="all" aria-pressed="true" title="聚合全部历史（响应模型与工作区筛选）">全部</button>
+        <button type="button" class="seg-btn seg-btn-xs" data-heatmap-scope="30d" aria-pressed="false" title="聚合近 30 天（响应模型与工作区筛选）">30天</button>
+        <button type="button" class="seg-btn seg-btn-xs" data-heatmap-scope="7d" aria-pressed="false" title="聚合近 7 天（响应模型与工作区筛选）">7天</button>
+        <button type="button" class="seg-btn seg-btn-xs" data-heatmap-scope="follow" aria-pressed="false" title="跟随顶部时间筛选；单日自动折叠为 24 小时视图">跟随筛选</button>
+      </div>
+      <div class="segmented segmented-xs" id="heatmapMetricGroup" role="group" aria-label="热力图统计指标">
+        <button type="button" class="seg-btn seg-btn-xs active" data-heatmap-metric="tokens" aria-pressed="true">Token</button>
+        <button type="button" class="seg-btn seg-btn-xs" data-heatmap-metric="requests" aria-pressed="false">请求数</button>
+      </div>
+      <div class="heatmap-legend" id="heatmapLegend" aria-hidden="true" hidden></div>
+    </div>
+  </div>
+  <div class="heatmap-layout" id="heatmapLayout">
+    <div class="chart-body" id="chartHeatmap"></div>
+    <div class="heatmap-insights" id="heatmapInsights" hidden></div>
+  </div>
+</section>

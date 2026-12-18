@@ -305,8 +305,9 @@
 
     for (var i = 0; i < tcs.length; i++) {
       var tc = tcs[i];
+      if (!Array.isArray(tc) || tc.length < 6) continue;
       var ts = Number(tc[0]);
-      if (ts < startTs || ts >= endTsExcl) continue;
+      if (!isFinite(ts) || ts < startTs || ts >= endTsExcl) continue;
       if (!selectedModels.has(tc[2])) continue;
       var convIdx = tc[1];
       if (!selectedWorkspaces.has(convWs[convIdx])) continue;
@@ -334,8 +335,9 @@
       if (!idxs) continue;
       for (var k = 0; k < idxs.length; k++) {
         var tc = tcs[idxs[k]];
+        if (!Array.isArray(tc) || tc.length < 6) continue;
         var ts = Number(tc[0]);
-        if (ts < bounds.startTs || ts >= bounds.endTsExcl) continue;
+        if (!isFinite(ts) || ts < bounds.startTs || ts >= bounds.endTsExcl) continue;
         if (!selectedModels.has(tc[2])) continue;
         addRawToolRowToMap(map, tc);
         if (cid === rootIdx) mainCalls += 1;

@@ -1,0 +1,220 @@
+<!-- 核心指标：主指标（大）+ 次指标（小）+ 预估费用条 -->
+<section class="kpi-section" id="kpiGrid" aria-label="核心指标总览">
+  <div class="kpi-grid kpi-grid-primary">
+    <article class="kpi-card card kpi-primary kpi-hero" data-kpi="total">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-total)"></span>
+        <span class="kpi-title">总 Token</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaTotal" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValTotal">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactTotal"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubTotal">input + cache + output</div>
+      <div class="kpi-sparkline" id="sparkTotal"></div>
+    </article>
+
+    <article class="kpi-card card kpi-primary" data-kpi="requests">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-requests)"></span>
+        <span class="kpi-title">请求次数</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaRequests" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValRequests">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactRequests"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubRequests">—</div>
+      <div class="kpi-sparkline" id="sparkRequests"></div>
+    </article>
+
+    <article class="kpi-card card kpi-primary" data-kpi="conversations">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-convs)"></span>
+        <span class="kpi-title">会话数</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaConversations" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValConversations">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactConversations"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubConversations">主会话（子代理已合并）</div>
+      <div class="kpi-sparkline" id="sparkConversations"></div>
+    </article>
+
+    <article class="kpi-card card kpi-primary" data-kpi="cacheRate">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-rate)"></span>
+        <span class="kpi-title">缓存命中率</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaCacheRate" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValCacheRate">0.0%</div>
+        <div class="kpi-exact tabular-nums is-empty" id="kpiExactCacheRate" aria-hidden="true"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubCacheRate">cache / (input + cache)</div>
+      <div class="kpi-sparkline" id="sparkCacheRate"></div>
+    </article>
+  </div>
+
+  <div class="kpi-grid kpi-grid-secondary">
+    <article class="kpi-card card kpi-secondary" data-kpi="input">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-input)"></span>
+        <span class="kpi-title">输入</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaInput" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValInput">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactInput"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubInput">占总量 0.0%</div>
+      <div class="kpi-sparkline" id="sparkInput"></div>
+    </article>
+
+    <article class="kpi-card card kpi-secondary" data-kpi="cache">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-cache)"></span>
+        <span class="kpi-title">缓存读取</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaCache" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValCache">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactCache"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubCache">占总量 0.0%</div>
+      <div class="kpi-sparkline" id="sparkCache"></div>
+    </article>
+
+    <article class="kpi-card card kpi-secondary" data-kpi="output">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-output)"></span>
+        <span class="kpi-title">输出</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaOutput" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValOutput">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactOutput"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubOutput">占总量 0.0%</div>
+      <div class="kpi-sparkline" id="sparkOutput"></div>
+    </article>
+
+    <article class="kpi-card card kpi-secondary" data-kpi="avg">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-avg)"></span>
+        <span class="kpi-title">平均每请求 Token</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaAvg" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValAvg">0</div>
+        <div class="kpi-exact tabular-nums" id="kpiExactAvg"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubAvg">总 Token / 请求次数</div>
+      <div class="kpi-sparkline" id="sparkAvg"></div>
+    </article>
+
+    <article class="kpi-card card kpi-secondary kpi-clickable" id="kpiCardSpeed" data-kpi="speed" role="button" tabindex="0" aria-label="输出速度，点击跳转至输出速度详细分析" title="点击跳转至下方输出速度详细分析">
+      <div class="kpi-head">
+        <span class="kpi-dot" style="--dot:var(--c-speed)"></span>
+        <span class="kpi-title">输出速度</span>
+        <span class="kpi-delta tabular-nums" id="kpiDeltaSpeed" hidden></span>
+      </div>
+      <div class="kpi-value-wrap">
+        <div class="kpi-value tabular-nums" id="kpiValSpeed">—</div>
+        <div class="kpi-exact tabular-nums is-empty" id="kpiExactSpeed"></div>
+      </div>
+      <div class="kpi-sub tabular-nums" id="kpiSubSpeed">暂无有效速度样本</div>
+      <div class="kpi-sparkline" id="sparkSpeed"></div>
+    </article>
+  </div>
+
+  <article class="cost-strip card" id="costStrip" aria-label="预估模型消耗费用">
+    <div class="cost-strip-head">
+      <div class="cost-strip-title-wrap">
+        <span class="cost-strip-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M14.8 9A2 2 0 0 0 13 8h-2a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4h-2a2 2 0 0 1-1.8-1"></path>
+            <path d="M12 6v2m0 8v2"></path>
+          </svg>
+        </span>
+        <h2 class="cost-strip-title">预估费用</h2>
+        <span class="cost-strip-note" id="costStripNote">按参考 API 单价估算</span>
+      </div>
+      <div class="cost-strip-actions">
+        <div class="segmented cost-currency-group" id="costCurrencyGroup" role="group" aria-label="计价币种">
+          <button type="button" class="seg-btn active" data-currency="USD" aria-pressed="true">$ USD</button>
+          <button type="button" class="seg-btn" data-currency="CNY" aria-pressed="false">¥ CNY</button>
+        </div>
+        <button type="button" class="btn btn-xs cost-edit-btn" id="openPricingBtn" title="查看与自定义各模型参考单价与汇率">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 4.5h7M12.5 4.5h1M2.5 8h2M7.5 8h6M2.5 11.5h6M11.5 11.5h2" />
+            <circle cx="11" cy="4.5" r="1.4" />
+            <circle cx="6" cy="8" r="1.4" />
+            <circle cx="10" cy="11.5" r="1.4" />
+          </svg>
+          <span>单价设置</span>
+        </button>
+      </div>
+    </div>
+    <div class="cost-cells">
+      <div class="cost-cell cost-cell-primary">
+        <div class="cost-cell-head">
+          <span class="cost-cell-k">预估总费用</span>
+        </div>
+        <div class="cost-cell-v-row">
+          <div class="cost-cell-v tabular-nums" id="costValTotal">$0.00</div>
+          <span class="kpi-delta cost-pill tabular-nums" id="costDeltaTotal" hidden></span>
+        </div>
+        <div class="cost-cell-sub tabular-nums" id="costSubTotal">≈ ¥0.00</div>
+      </div>
+      <div class="cost-cell cost-cell-saved">
+        <div class="cost-cell-head">
+          <span class="cost-cell-k">缓存已节省</span>
+        </div>
+        <div class="cost-cell-v-row">
+          <div class="cost-cell-v tabular-nums" id="costValSaved">$0.00</div>
+          <span class="cost-pill cost-pill-saved tabular-nums" id="costSavedBadge" hidden>省 0.0%</span>
+        </div>
+        <div class="cost-cell-sub tabular-nums" id="costSubSaved">原价 $0.00</div>
+      </div>
+      <div class="cost-cell cost-cell-mix" id="costMixCell">
+        <div class="cost-cell-head">
+          <span class="cost-cell-k">费用构成</span>
+          <span class="cost-mix-hint tabular-nums" id="costMixHint">按计费项占比</span>
+        </div>
+        <div class="cost-mix-bar" id="costMixBar" aria-hidden="true">
+          <span class="cost-mix-seg seg-in" id="costBarIn" data-mix-key="in" style="width:0%"></span>
+          <span class="cost-mix-seg seg-cache" id="costBarCache" data-mix-key="cache" style="width:0%"></span>
+          <span class="cost-mix-seg seg-out" id="costBarOut" data-mix-key="out" style="width:0%"></span>
+        </div>
+        <div class="cost-mix-legend" id="costMixLegend">
+          <div class="cost-mix-item is-in" data-mix-key="in" tabindex="0">
+            <div class="cost-mix-label"><i class="cost-mix-dot" aria-hidden="true"></i><span>输入</span></div>
+            <div class="cost-mix-nums tabular-nums"><strong id="costMixValIn">$0.00</strong><span id="costMixPctIn">0.0%</span></div>
+          </div>
+          <div class="cost-mix-item is-cache" data-mix-key="cache" tabindex="0">
+            <div class="cost-mix-label"><i class="cost-mix-dot" aria-hidden="true"></i><span>缓存</span></div>
+            <div class="cost-mix-nums tabular-nums"><strong id="costMixValCache">$0.00</strong><span id="costMixPctCache">0.0%</span></div>
+          </div>
+          <div class="cost-mix-item is-out" data-mix-key="out" tabindex="0">
+            <div class="cost-mix-label"><i class="cost-mix-dot" aria-hidden="true"></i><span>输出</span></div>
+            <div class="cost-mix-nums tabular-nums"><strong id="costMixValOut">$0.00</strong><span id="costMixPctOut">0.0%</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="cost-cell cost-cell-avg">
+        <div class="cost-cell-head">
+          <span class="cost-cell-k">平均费用</span>
+        </div>
+        <div class="cost-cell-v-row cost-cell-v-unit">
+          <div class="cost-cell-v tabular-nums" id="costValAvg">—</div>
+          <span class="cost-cell-unit" id="costAvgUnit" hidden>/ 次</span>
+        </div>
+        <div class="cost-cell-sub tabular-nums" id="costSubAvg">每会话 —</div>
+      </div>
+    </div>
+  </article>
+</section>

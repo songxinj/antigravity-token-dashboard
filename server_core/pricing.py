@@ -2,27 +2,25 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
+import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any
 
-OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
-REQUEST_HEADERS: dict[str, str] = {
-    "User-Agent": "antigravity-token-dashboard/1.0",
-    "Accept": "application/json",
-}
+_CATALOG_PATH = Path(__file__).resolve().parent.parent / "assets" / "app" / "pricing-catalog.js"
+_CATALOG_START_MARKER = "/*PRICING_CATALOG_JSON_START*/"
+_CATALOG_END_MARKER = "/*PRICING_CATALOG_JSON_END*/"
 
-FX_TIMEOUT_SEC = 6.0
-PRICING_TIMEOUT_SEC = 8.0
-MAX_FX_BODY_BYTES = 1 * 1024 * 1024
-MAX_PRICING_BODY_BYTES = 16 * 1024 * 1024
-
-FX_SOURCES: tuple[tuple[str, str], ...] = (
+_FALLBACK_OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
+_FALLBACK_FX_SOURCES: tuple[tuple[str, str], ...] = (
     ("ExchangeRate-API", "https://open.er-api.com/v6/latest/USD"),
     (
         "Fawaz Currency API",
@@ -30,8 +28,7 @@ FX_SOURCES: tuple[tuple[str, str], ...] = (
     ),
     ("Frankfurter (ECB)", "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY"),
 )
-
-DEFAULT_SYNC_FAMILIES: tuple[str, ...] = (
+_FALLBACK_SYNC_FAMILIES: tuple[str, ...] = (
     "Gemini 4 Neon",
     "Gemini 4 Hydrogen",
     "Gemini 4 Hydrogen Tiered",
@@ -53,9 +50,90 @@ DEFAULT_SYNC_FAMILIES: tuple[str, ...] = (
     "GPT-OSS 120B",
 )
 
+
+def _load_shared_catalog() -> dict[str, Any]:
+    """Load the single-source-of-truth pricing catalog JSON embedded in pricing-catalog.js."""
+    try:
+        raw = _CATALOG_PATH.read_text(encoding="utf-8")
+        start = raw.index(_CATALOG_START_MARKER) + len(_CATALOG_START_MARKER)
+        end = raw.index(_CATALOG_END_MARKER, start)
+        parsed = json.loads(raw[start:end].strip())
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    return {}
+
+
+_SHARED_CATALOG: dict[str, Any] = _load_shared_catalog()
+
+
+def _compile_openrouter_rules(
+    raw_rules: Any,
+) -> tuple[tuple[tuple[re.Pattern[str], ...], tuple[re.Pattern[str], ...], tuple[str, ...]], ...]:
+    if not isinstance(raw_rules, list):
+        return ()
+    compiled: list[tuple[tuple[re.Pattern[str], ...], tuple[re.Pattern[str], ...], tuple[str, ...]]] = []
+    for item in raw_rules:
+        if not isinstance(item, dict):
+            continue
+        cands = item.get("candidates")
+        if not isinstance(cands, list) or not cands:
+            continue
+        all_pats = tuple(re.compile(str(p), re.IGNORECASE) for p in (item.get("all") or []) if p)
+        any_pats = tuple(re.compile(str(p), re.IGNORECASE) for p in (item.get("any") or []) if p)
+        if not all_pats and not any_pats:
+            continue
+        compiled.append((all_pats, any_pats, tuple(str(c) for c in cands if isinstance(c, str) and c)))
+    return tuple(compiled)
+
+
+OPENROUTER_MODELS_URL = str(_SHARED_CATALOG.get("openRouterModelsUrl") or _FALLBACK_OPENROUTER_URL)
+REQUEST_HEADERS: dict[str, str] = {
+    "User-Agent": "antigravity-token-dashboard/1.0",
+    "Accept": "application/json",
+}
+
+FX_TIMEOUT_SEC = 4.0
+FX_TOTAL_BUDGET_SEC = 10.0
+PRICING_TIMEOUT_SEC = 8.0
+MAX_FX_BODY_BYTES = 1 * 1024 * 1024
+MAX_PRICING_BODY_BYTES = 16 * 1024 * 1024
+MAX_REDIRECTS = 3
+
+_raw_fx = _SHARED_CATALOG.get("fxSources")
+FX_SOURCES: tuple[tuple[str, str], ...] = (
+    tuple(
+        (str(item["name"]), str(item["url"]))
+        for item in _raw_fx
+        if isinstance(item, dict) and item.get("name") and item.get("url")
+    )
+    if isinstance(_raw_fx, list) and _raw_fx
+    else _FALLBACK_FX_SOURCES
+)
+
+_raw_families = _SHARED_CATALOG.get("defaultSyncFamilies")
+DEFAULT_SYNC_FAMILIES: tuple[str, ...] = (
+    tuple(str(f) for f in _raw_families if isinstance(f, str) and f.strip())
+    if isinstance(_raw_families, list) and _raw_families
+    else _FALLBACK_SYNC_FAMILIES
+)
+
+_OPENROUTER_RULES = _compile_openrouter_rules(_SHARED_CATALOG.get("openRouterRules"))
+
 _CLAUDE_VER_RE = re.compile(r"(\d+(?:\.\d+)?)")
 _GEMINI_VER_TIER_RE = re.compile(r"gemini[^0-9]*(\d+(?:\.\d+)?)\s*(pro|flash)\b")
 _GPT_OSS_120B_RE = re.compile(r"gpt-?oss.*120b")
+
+
+def _match_openrouter_rule(text: str) -> list[str]:
+    for all_pats, any_pats, cands in _OPENROUTER_RULES:
+        if all_pats and not all(p.search(text) for p in all_pats):
+            continue
+        if any_pats and not any(p.search(text) for p in any_pats):
+            continue
+        return list(cands)
+    return []
 
 
 def resolve_openrouter_candidates(family_name: str) -> list[str]:
@@ -79,37 +157,69 @@ def resolve_openrouter_candidates(family_name: str) -> list[str]:
                 return [f"anthropic/claude-sonnet-{ver_match.group(1)}"]
             return ["anthropic/claude-sonnet-4.6"]
 
-    if re.search(r"\bneon\b", s):
-        return ["google/gemini-4-neon"]
-    if "hydrogen" in s:
-        return ["google/gemini-4-hydrogen"]
-    if re.search(r"\bargon\b", s):
-        return ["google/gemini-4-argon"]
-    if re.search(r"\bcarbon\b", s):
-        return ["google/gemini-4-carbon"]
-
-    if "gemini" in s and "3.8" in s and re.search(r"\bflash\b", s):
-        return ["google/gemini-3.8-flash"]
-    if "gemini" in s and "3.7" in s and re.search(r"\bflash\b", s):
-        return ["google/gemini-3.7-flash"]
-    if (
-        "browser subagent" in s
-        or "gemini flash worker" in s
-        or "gemini flash (compaction)" in s
-    ):
-        return ["google/gemini-3.7-flash", "google/gemini-3.8-flash"]
-    if "gemini" in s and "3.1" in s and re.search(r"\bpro\b", s):
-        return ["google/gemini-3.1-pro", "google/gemini-3.1-pro-preview"]
+    if _OPENROUTER_RULES:
+        matched = _match_openrouter_rule(s)
+        if matched:
+            return matched
+    else:
+        if re.search(r"\bneon\b", s):
+            return ["google/gemini-4-neon"]
+        if "hydrogen" in s:
+            return ["google/gemini-4-hydrogen"]
+        if re.search(r"\bargon\b", s):
+            return ["google/gemini-4-argon"]
+        if re.search(r"\bcarbon\b", s):
+            return ["google/gemini-4-carbon"]
+        if "gemini" in s and "3.8" in s and re.search(r"\bflash\b", s):
+            return ["google/gemini-3.8-flash"]
+        if "gemini" in s and "3.7" in s and re.search(r"\bflash\b", s):
+            return ["google/gemini-3.7-flash"]
+        if (
+            "browser subagent" in s
+            or "gemini flash worker" in s
+            or "gemini flash (compaction)" in s
+        ):
+            return ["google/gemini-3.7-flash", "google/gemini-3.8-flash"]
+        if "gemini" in s and "3.1" in s and re.search(r"\bpro\b", s):
+            return ["google/gemini-3.1-pro", "google/gemini-3.1-pro-preview"]
+        if _GPT_OSS_120B_RE.search(s):
+            return ["openai/gpt-oss-120b"]
 
     gm = _GEMINI_VER_TIER_RE.search(s)
     if gm:
         ver, tier = gm.group(1), gm.group(2)
         return [f"google/gemini-{ver}-{tier}", f"google/gemini-{ver}-{tier}-preview"]
 
-    if _GPT_OSS_120B_RE.search(s):
-        return ["openai/gpt-oss-120b"]
-
     return []
+
+
+def _validate_public_https_url(url: str) -> None:
+    """Reject non-HTTPS schemes and loopback/private/link-local hosts (SSRF & downgrade guard)."""
+    parsed = urllib.parse.urlsplit(str(url or "").strip())
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError(f"仅允许公开 HTTPS 地址: {url}")
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if not host or host == "localhost" or host.endswith(".localhost") or host.endswith(".local"):
+        raise ValueError(f"禁止访问本地或内网主机: {host}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+        raise ValueError(f"禁止访问非公网 IP 地址: {host}")
+
+
+class _SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Allow at most `MAX_REDIRECTS` redirects, strictly to public HTTPS URLs."""
+
+    max_redirections = MAX_REDIRECTS
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        _validate_public_https_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_HTTPS_OPENER = urllib.request.build_opener(_SafeHttpsRedirectHandler())
 
 
 def _read_json_url(
@@ -119,8 +229,9 @@ def _read_json_url(
     timeout: float,
     max_bytes: int,
 ) -> Any:
+    _validate_public_https_url(url)
     req = urllib.request.Request(url, headers=REQUEST_HEADERS)
-    open_fn = opener if callable(opener) else urllib.request.urlopen
+    open_fn = opener if callable(opener) else _SAFE_HTTPS_OPENER.open
     with open_fn(req, timeout=timeout) as resp:
         raw = resp.read(max_bytes + 1)
     if len(raw) > max_bytes:
@@ -162,13 +273,22 @@ def fetch_live_fx_rate(
     *,
     opener: Any | None = None,
     timeout: float = FX_TIMEOUT_SEC,
+    total_budget: float = FX_TOTAL_BUDGET_SEC,
 ) -> dict[str, Any]:
-    """Fetch latest USD->CNY rate across prioritized fallback sources."""
+    """Fetch latest USD->CNY rate across prioritized fallback sources within a bounded wall-clock budget."""
     errors: list[str] = []
+    deadline = time.monotonic() + max(0.5, float(total_budget))
     for source_name, url in FX_SOURCES:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.1:
+            errors.append(f"{source_name}: 超过汇率同步总预算")
+            break
         try:
             payload = _read_json_url(
-                url, opener=opener, timeout=timeout, max_bytes=MAX_FX_BODY_BYTES
+                url,
+                opener=opener,
+                timeout=min(float(timeout), remaining),
+                max_bytes=MAX_FX_BODY_BYTES,
             )
             rate = _extract_fx_rate(source_name, payload)
             if rate is None:

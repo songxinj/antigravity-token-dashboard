@@ -106,6 +106,7 @@
     }
     state.tableTab = next;
     syncTableTabUI();
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     if (state.dataMode === 'server') {
       if (next === 'model') {
         if (state.agg) App.applyModelTableFilterSortAndRender();
@@ -139,6 +140,7 @@
         state.page = 1;
         App.applyTableFilterSortAndRender();
       }
+      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     }, delayMs);
   }
 
@@ -166,6 +168,7 @@
       state.page = 1;
       App.applyTableFilterSortAndRender();
     }
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     if (refocus) dom.convSearchInput.focus();
   }
 
@@ -312,8 +315,8 @@
       if (!isNaN(page) && page >= 1) {
         state.page = page;
         if (state.dataMode === 'server') {
-          App.refreshServerConversations().then(function () {
-            App.restorePaginationFocus(role);
+          App.refreshServerConversations().then(function (rendered) {
+            if (rendered) App.restorePaginationFocus(role);
           });
         } else {
           App.renderTableUI();

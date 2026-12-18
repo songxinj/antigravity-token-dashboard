@@ -637,7 +637,7 @@ class ServerTests(unittest.TestCase):
 
     def test_static_file_cache_40_files_no_thrash_and_true_lru_eviction(self) -> None:
         """MAX_FILE_CACHE_ENTRIES >= 128 prevents 40-file page thrash; OrderedDict evicts true LRU."""
-        import server_cache as sc
+        from server_core import cache as sc
 
         self.assertGreaterEqual(sc.MAX_FILE_CACHE_ENTRIES, 128)
         sc.clear_file_cache()
@@ -654,7 +654,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(len(sc._FILE_CACHE), 42)
 
             # Second pass across all 42 files must be 100% cache hits (0 disk reads!)
-            with mock.patch("server_cache.read_file_bytes_and_stat_with_retry", side_effect=AssertionError("cache miss")):
+            with mock.patch("server_core.cache.read_file_bytes_and_stat_with_retry", side_effect=AssertionError("cache miss")):
                 for p in paths:
                     sc.get_cached_file(p, "application/javascript; charset=utf-8")
 
@@ -849,7 +849,7 @@ class PricingSyncTests(unittest.TestCase):
         return cm
 
     def test_server_pricing_fx_fallback_and_model_mapping(self) -> None:
-        import server_pricing as sp
+        from server_core import pricing as sp
 
         openrouter_catalog = {
             "data": [
@@ -904,7 +904,7 @@ class PricingSyncTests(unittest.TestCase):
         self.assertNotIn("Context Compaction", res["prices"])
 
     def test_server_pricing_partial_and_total_failure(self) -> None:
-        import server_pricing as sp
+        from server_core import pricing as sp
 
         def only_fx_opener(req, timeout=6.0):
             if "open.er-api.com" in req.full_url:
@@ -966,6 +966,193 @@ class PricingSyncTests(unittest.TestCase):
             body = json.loads(raw.decode("utf-8"))
             self.assertFalse(body["ok"])
             self.assertIn("采集", body["error"])
+
+    def test_security_headers_csp_frame_and_referrer(self) -> None:
+        st, hdrs, _ = self._req("GET", "/api/health")
+        self.assertEqual(st, 200)
+        self.assertEqual(hdrs.get("x-frame-options"), "DENY")
+        self.assertEqual(hdrs.get("referrer-policy"), "no-referrer")
+        csp = hdrs.get("content-security-policy") or ""
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("connect-src 'self'", csp)
+
+    def test_in_memory_asset_bundling_and_raw_mode(self) -> None:
+        # Bundled index.html collapses CSS/JS links into bundle.css and bundle.js
+        st, hdrs, raw_html = self._req("GET", "/index.html")
+        self.assertEqual(st, 200)
+        html_text = raw_html.decode("utf-8")
+        self.assertIn("assets/bundle.css?v=", html_text)
+        self.assertIn("assets/bundle.js?v=", html_text)
+        self.assertNotIn('src="assets/app/state.js"', html_text)
+        etag_html = hdrs.get("etag")
+        self.assertTrue(etag_html)
+
+        # 304 Not Modified works on bundled HTML
+        st_304, _, body_304 = self._req("GET", "/index.html", headers={"If-None-Match": etag_html or ""})
+        self.assertEqual(st_304, 304)
+        self.assertEqual(body_304, b"")
+
+        # ?raw=1 returns original modular index.html for per-file debugging
+        st_raw, _, raw_orig = self._req("GET", "/index.html?raw=1")
+        self.assertEqual(st_raw, 200)
+        self.assertIn('src="assets/app/state.js"', raw_orig.decode("utf-8"))
+
+        # /assets/bundle.css and /assets/bundle.js support gzip & ETag/304
+        for path, marker in (
+            ("/assets/bundle.css", b"assets/styles/tokens.css"),
+            ("/assets/bundle.js", b"assets/app/url-state.js"),
+        ):
+            st_b, hdrs_b, gz_b = self._req("GET", path, headers={"Accept-Encoding": "gzip"})
+            self.assertEqual(st_b, 200)
+            self.assertEqual(hdrs_b.get("content-encoding"), "gzip")
+            plain = gzip.decompress(gz_b)
+            self.assertIn(marker, plain)
+            st_b304, _, _ = self._req("GET", path, headers={"If-None-Match": hdrs_b.get("etag") or ""})
+            self.assertEqual(st_b304, 304)
+
+    def test_settings_api_persistence_validation_and_security(self) -> None:
+        # Initially no settings.json
+        st0, _, raw0 = self._req("GET", "/api/settings")
+        self.assertEqual(st0, 200)
+        body0 = json.loads(raw0.decode("utf-8"))
+        self.assertTrue(body0["ok"])
+        self.assertFalse(body0["exists"])
+
+        # Cross-site GET/POST blocked
+        st_cs_g, _, _ = self._req("GET", "/api/settings", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(st_cs_g, 403)
+        st_cs_p, _, _ = self._req("POST", "/api/settings", body=b"{}", headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(st_cs_p, 403)
+
+        # Save sanitized pricing & UI settings
+        payload = {
+            "pricing": {
+                "currency": "CNY",
+                "rate": 7.12345,
+                "autoSync": True,
+                "overrides": {"Gemini 4 Neon": {"input": 2.5, "cache": 0.1, "output": 12.0}},
+            },
+            "ui": {"theme": "light", "pageSize": 50},
+            "unknown_key": "ignored",
+        }
+        st1, _, raw1 = self._req(
+            "POST",
+            "/api/settings",
+            body=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(st1, 200)
+        res1 = json.loads(raw1.decode("utf-8"))
+        self.assertEqual(res1["settings"]["pricing"]["currency"], "CNY")
+        self.assertEqual(res1["settings"]["pricing"]["rate"], 7.1235)
+        self.assertTrue(res1["settings"]["pricing"]["autoSync"])
+        self.assertNotIn("unknown_key", res1["settings"])
+
+        # Persisted on disk & readable via GET
+        st2, _, raw2 = self._req("GET", "/api/settings")
+        self.assertEqual(st2, 200)
+        res2 = json.loads(raw2.decode("utf-8"))
+        self.assertTrue(res2["exists"])
+        self.assertEqual(res2["settings"]["pricing"]["overrides"]["Gemini 4 Neon"]["input"], 2.5)
+        self.assertEqual(res2["settings"]["ui"]["pageSize"], 50)
+
+        # Invalid JSON body -> 400
+        st_bad, _, _ = self._req("POST", "/api/settings", body=b"[1,2,3]")
+        self.assertEqual(st_bad, 400)
+
+    def test_sync_offline_zero_passes_write_offline_false(self) -> None:
+        seen_kwargs: list[dict[str, object]] = []
+
+        def fake_collect(**kwargs):
+            seen_kwargs.append(kwargs)
+            return {
+                "generated_at": "2026-12-17T22:00:00+08:00",
+                "conversations": 1,
+                "records": 2,
+                "total": 300,
+                "cache_hits": 1,
+                "cache_misses": 0,
+                "elapsed_ms": 5,
+            }
+
+        with mock.patch("server._get_run_collect", return_value=fake_collect):
+            st, _, _ = self._req("POST", "/api/sync?offline=0", headers={"Sec-Fetch-Site": "same-origin"})
+            self.assertEqual(st, 200)
+            self.assertEqual(seen_kwargs[-1].get("write_offline"), False)
+
+            st2, _, _ = self._req("POST", "/api/sync", headers={"Sec-Fetch-Site": "same-origin"})
+            self.assertEqual(st2, 200)
+            self.assertNotIn("write_offline", seen_kwargs[-1])
+
+    def test_shared_pricing_catalog_loaded_by_backend(self) -> None:
+        from server_core import pricing as sp
+
+        self.assertTrue(sp._SHARED_CATALOG, "server_core.pricing should load assets/app/pricing-catalog.js")
+        self.assertIn("Gemini 4 Neon", sp.DEFAULT_SYNC_FAMILIES)
+        self.assertEqual(sp.resolve_openrouter_candidates("Gemini 4 Neon"), ["google/gemini-4-neon"])
+        self.assertEqual(sp.resolve_openrouter_candidates("Claude Opus 5.5"), ["anthropic/claude-opus-5.5"])
+
+    def test_modular_html_templates_and_index_sync_and_strict_script_csp(self) -> None:
+        from server_core import html_assembler as ha
+
+        # 1. On-disk index.html stays 100% synchronized with modular templates/
+        self.assertTrue(ha.has_modular_templates(server.BASE_DIR))
+        self.assertTrue(
+            ha.is_index_html_in_sync(server.BASE_DIR),
+            "index.html is out of sync with templates/; run `python -m server_core.html_assembler`",
+        )
+
+        # 2. Bundled HTML keeps synchronous theme-init.js, zero inline <script>, and strict script-src 'self'
+        st, hdrs, raw_html = self._req("GET", "/index.html")
+        self.assertEqual(st, 200)
+        html_text = raw_html.decode("utf-8")
+        self.assertIn('src="assets/theme-init.js"', html_text)
+        self.assertNotIn("<script>", html_text)
+        csp = hdrs.get("content-security-policy") or ""
+        self.assertIn("script-src 'self';", csp)
+
+        # 3. Path traversal and cyclic @include are rejected cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            tdir = troot / "templates"
+            tdir.mkdir()
+            (tdir / "shell.html").write_text("<!-- @include ../secret.txt -->\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ha.assemble_html(troot)
+
+            (tdir / "a.html").write_text("<!-- @include b.html -->\n", encoding="utf-8")
+            (tdir / "b.html").write_text("<!-- @include a.html -->\n", encoding="utf-8")
+            (tdir / "shell.html").write_text("<!-- @include a.html -->\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ha.assemble_html(troot)
+
+    def test_head_invalid_host_empty_body_bundle_error_500_and_https_ssrf_guard(self) -> None:
+        from server_core import bundle as sbundle
+        from server_core import pricing as sp
+
+        # 1. HEAD with invalid Host returns 403 and strictly empty body (RFC 9110)
+        st_h, _, raw_h = self._req("HEAD", "/api/health", headers={"Host": "evil.example"})
+        self.assertEqual(st_h, 403)
+        self.assertEqual(raw_h, b"")
+
+        # 2. Bundle build failure returns sanitized 500 JSON instead of dropping the connection
+        with mock.patch.object(sbundle, "get_bundled_resource", side_effect=OSError("disk locked")):
+            st_b, _, raw_b = self._req("GET", "/assets/bundle.js")
+        self.assertEqual(st_b, 500)
+        self.assertFalse(json.loads(raw_b.decode("utf-8"))["ok"])
+
+        # 3. Pricing URL validator blocks HTTP downgrade, file://, loopback & metadata IPs
+        for bad_url in (
+            "http://openrouter.ai/api/v1/models",
+            "file:///etc/passwd",
+            "https://127.0.0.1/api",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://localhost:8765/api/meta",
+        ):
+            with self.assertRaises(ValueError):
+                sp._validate_public_https_url(bad_url)
+        sp._validate_public_https_url("https://openrouter.ai/api/v1/models")
 
 
 if __name__ == "__main__":

@@ -342,6 +342,7 @@ class NativeDbExtraction(_NativeDbExtractionBase):
     """Structured 9-tuple-unpacking compatible result of `collect_native_db_raw` with `.raw_tools`."""
 
     raw_tools: tuple[RawToolCall, ...] | list[RawToolCall]
+    transcript_ok: bool
 
     def __new__(
         cls,
@@ -355,6 +356,7 @@ class NativeDbExtraction(_NativeDbExtractionBase):
         ctx_limit: int = 0,
         compactions: int = 0,
         raw_tools: tuple[RawToolCall, ...] | list[RawToolCall] = (),
+        transcript_ok: bool = True,
     ) -> NativeDbExtraction:
         obj = super().__new__(
             cls,
@@ -369,6 +371,7 @@ class NativeDbExtraction(_NativeDbExtractionBase):
             compactions,
         )
         obj.raw_tools = raw_tools
+        obj.transcript_ok = bool(transcript_ok)
         return obj
 
 

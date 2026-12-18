@@ -123,6 +123,7 @@
         if (state.trendMode === mode) return;
         state.trendMode = mode;
         App.renderTrendChart(state.agg);
+        if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
       });
     }
 
@@ -224,6 +225,7 @@
     App.bindDrawer();
     App.bindPricingControls();
     App.bindQuickNav();
+    if (typeof App.bindGlobalShortcuts === 'function') App.bindGlobalShortcuts();
 
     // Esc 与模态框 / 抽屉 Tab 焦点陷阱统一处理
     document.addEventListener('keydown', function (e) {
@@ -311,9 +313,15 @@
         state.autoSyncSec = 0;
         App.syncAutoSyncUI();
       }
-      if (typeof App.maybeInitLivePricing === 'function') {
-        App.maybeInitLivePricing();
-      }
+      var afterSettings = (ok && typeof App.hydrateSettingsFromServer === 'function')
+        ? App.hydrateSettingsFromServer()
+        : Promise.resolve(false);
+      afterSettings.then(function () {
+        // 默认不偷偷联网；仅当用户显式开启“启动时自动同步最新价格”时才执行静默同步
+        if (state.pricing && state.pricing.autoSync && typeof App.maybeInitLivePricing === 'function') {
+          App.maybeInitLivePricing();
+        }
+      });
     });
 
     App.tryBootstrapInitialData();

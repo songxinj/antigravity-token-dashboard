@@ -46,10 +46,14 @@ class _LiteCheckpointRow(NamedTuple):
 
 
 def _file_contains_token_bytes(path: Path, needle: bytes) -> bool:
-    """Fast binary check for needle in file using large chunks (avoids Python line iteration)."""
+    """Fast binary check for needle in file using large chunks (avoids Python line iteration).
+
+    Returns False when the file does not exist or is empty; raises OSError on transient
+    permission/read failures so callers never mistake an unreadable file for a clean miss.
+    """
     try:
         size = path.stat().st_size
-    except OSError:
+    except FileNotFoundError:
         return False
     if size == 0:
         return False
@@ -66,7 +70,7 @@ def _file_contains_token_bytes(path: Path, needle: bytes) -> bool:
                 if needle in (prev_tail + chunk):
                     return True
                 prev_tail = chunk[-overlap:] if overlap > 0 else b""
-    except OSError:
+    except FileNotFoundError:
         return False
 
 
@@ -116,23 +120,34 @@ def _is_real_db_compaction(meta_blob: Any, payload_prefix: Any) -> bool:
     return False
 
 
-def _scan_transcript_checkpoints_and_user_full(
+def _scan_transcript_checkpoints_and_user_status(
     transcript_path: Path | None,
     *,
     need_first_user: bool = False,
     max_valid_ts: int | None = None,
-) -> tuple[list[tuple[int | None, RawRecord]], str | None, dict[int, int], int]:
-    """Extract real-compaction CHECKPOINT records with step_index, counts, & first USER_INPUT.
+) -> tuple[list[tuple[int | None, RawRecord]], str | None, dict[int, int], int, bool]:
+    """Extract real-compaction CHECKPOINT records, first USER_INPUT, counts, and read-ok flag.
 
     Filters non-compaction checkpoints (`< MIN_COMPACTION_TOKENS` without summary markers)
     BEFORE emitting `KIND_COMPACTION` records so DB and transcript paths remain symmetric.
     """
-    if transcript_path is None or not transcript_path.is_file():
-        return [], None, {}, 0
+    if transcript_path is None:
+        return [], None, {}, 0, True
+    try:
+        if not transcript_path.is_file():
+            return [], None, {}, 0, True
+    except OSError as exc:
+        log_stderr(f"[警告] 检查 transcript 文件失败 ({transcript_path.name}: {exc})，本次不写入缓存")
+        return [], None, {}, 0, False
 
-    need_ckpt = _file_contains_token_bytes(transcript_path, b'"CHECKPOINT"')
+    try:
+        need_ckpt = _file_contains_token_bytes(transcript_path, b'"CHECKPOINT"')
+    except OSError as exc:
+        log_stderr(f"[警告] 扫描 transcript CHECKPOINT 预检失败 ({transcript_path.name}: {exc})，本次不写入缓存")
+        return [], None, {}, 0, False
+
     if not need_ckpt and not need_first_user:
-        return [], None, {}, 0
+        return [], None, {}, 0, True
 
     first_user_content: str | None = None
     seen_ckpt_keys: set[tuple[int | None, str, int, int, int]] = set()
@@ -140,6 +155,7 @@ def _scan_transcript_checkpoints_and_user_full(
     real_compaction_counts_by_step: dict[int, int] = defaultdict(int)
     real_compaction_no_step_count = 0
     ckpt_rows: list[_LiteCheckpointRow] = []
+    read_ok = True
 
     try:
         with open(transcript_path, "rb") as fh:
@@ -192,12 +208,13 @@ def _scan_transcript_checkpoints_and_user_full(
                     model_str = raw_model.strip() if isinstance(raw_model, str) else ""
                     ckpt_rows.append(_LiteCheckpointRow(step_key, created_str, model_str, inp, cch, out))
     except Exception as exc:
+        read_ok = False
         log_stderr(
             f"[警告] 扫描 transcript CHECKPOINT 失败 ({transcript_path.name}: {exc})，保留已扫描记录"
         )
 
     if not ckpt_rows:
-        return [], first_user_content, dict(real_compaction_counts_by_step), real_compaction_no_step_count
+        return [], first_user_content, dict(real_compaction_counts_by_step), real_compaction_no_step_count, read_ok
 
     valid_upper = max_valid_epoch_sec() if max_valid_ts is None else max_valid_ts
     records_with_step: list[tuple[int | None, RawRecord]] = []
@@ -218,7 +235,23 @@ def _scan_transcript_checkpoints_and_user_full(
         first_user_content,
         dict(real_compaction_counts_by_step),
         real_compaction_no_step_count,
+        read_ok,
     )
+
+
+def _scan_transcript_checkpoints_and_user_full(
+    transcript_path: Path | None,
+    *,
+    need_first_user: bool = False,
+    max_valid_ts: int | None = None,
+) -> tuple[list[tuple[int | None, RawRecord]], str | None, dict[int, int], int]:
+    """Compatibility 4-tuple wrapper around `_scan_transcript_checkpoints_and_user_status`."""
+    records_with_step, first_user_content, counts_by_step, no_step_count, _read_ok = (
+        _scan_transcript_checkpoints_and_user_status(
+            transcript_path, need_first_user=need_first_user, max_valid_ts=max_valid_ts
+        )
+    )
+    return records_with_step, first_user_content, counts_by_step, no_step_count
 
 
 def scan_transcript_checkpoints_and_user(

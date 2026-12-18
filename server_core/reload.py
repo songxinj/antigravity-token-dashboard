@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from server_cache import file_stat_sig, read_file_bytes_with_retry
+from server_core.cache import file_stat_sig, read_file_bytes_with_retry
 
 COLLECTOR_SUBMODULE_ORDER = (
     "models",

@@ -79,7 +79,8 @@ from collector.proto import (
     proto_nonneg_int,
 )
 from collector.sqlite_utils import close_sqlite_quietly, connect_sqlite_ro_with_retry
-from collector.transcript import _is_real_db_compaction, _scan_transcript_checkpoints_and_user_full
+from collector.transcript import _is_real_db_compaction
+from collector.transcript_scan import _scan_transcript_checkpoints_and_user_status
 
 
 def _extract_step_ts_multi(mf: dict[int, int | bytes], valid_upper: int) -> int | None:
@@ -464,8 +465,8 @@ def collect_native_db_raw(
             used_meta_ts, latest_ctx_limit, len(tables.db_compaction_steps), raw_tools,
         )
 
-    ckpt_records_with_step, first_user_content, tr_comp_by_step, tr_comp_no_step = (
-        _scan_transcript_checkpoints_and_user_full(
+    ckpt_records_with_step, first_user_content, tr_comp_by_step, tr_comp_no_step, transcript_ok = (
+        _scan_transcript_checkpoints_and_user_status(
             transcript_path, need_first_user=need_first_user, max_valid_ts=valid_upper
         )
     )
@@ -480,13 +481,16 @@ def collect_native_db_raw(
     return NativeDbExtraction(
         True, [item[2] for item in ordered_records], tables.user_msgs, first_user_content,
         tables.step_model_by_idx, tables.default_model_enum, used_meta_ts, latest_ctx_limit, compactions, raw_tools,
+        transcript_ok=transcript_ok,
     )
 
 
 def coerce_native_extraction(raw: Any) -> NativeDbExtraction:
-    """Coerce a NativeDbExtraction or legacy 7/9/10-tuple mock return value safely."""
+    """Coerce a NativeDbExtraction or legacy 7/9/10/11-tuple mock return value safely."""
     if isinstance(raw, NativeDbExtraction):
         return raw
+    if len(raw) >= 11:
+        return NativeDbExtraction(*raw[:11])
     if len(raw) >= 10:
         return NativeDbExtraction(*raw[:10])
     if len(raw) >= 9:

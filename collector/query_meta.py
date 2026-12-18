@@ -109,6 +109,7 @@ def _query_prev_kpi(
         end_ts=prev.end_ts,
         models=params.models,
         workspaces=params.workspaces,
+        exclude_workspaces=params.exclude_workspaces,
     )
     if is_empty:
         return {

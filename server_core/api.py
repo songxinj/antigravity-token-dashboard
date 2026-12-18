@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import server_support as sup
+from server_core import support as sup
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,7 @@ def compute_sqlite_api_response(
 ) -> tuple[sup.CachedApiResponse, str] | None:
     """Execute read-only SQLite query and package (CachedApiResponse, actual_data_version)."""
     extra_hdrs: tuple[tuple[str, str], ...] = ()
+    eff_extra = extra_tag
     if route_kind == "export_csv":
         raw_bytes, actual_ver = mod.export_conversations_csv(db_path, params)
         ct = "text/csv; charset=utf-8"
@@ -66,6 +67,16 @@ def compute_sqlite_api_response(
                 payload["last_sync_ms"] = live_sync_ms
         elif route_kind == "overview":
             payload = mod.query_overview(db_path, params)
+            # Single-day `preset=all` / open-ended range hitting today depends on `now_ts`:
+            # vary ETag per 60s bucket so stale early-day buckets are never cached or 304'd.
+            if (
+                isinstance(payload, dict)
+                and (payload.get("trend") or {}).get("mode") == "today"
+                and '"now":' not in canon_qs
+            ):
+                raw_now = getattr(params, "now_ts", None)
+                q_now = ((int(raw_now) if isinstance(raw_now, (int, float)) else int(time.time())) // 60) * 60
+                eff_extra = f"{extra_tag}|today:{q_now}" if extra_tag else f"today:{q_now}"
         elif route_kind == "convs":
             payload = mod.query_conversations(db_path, params)
         else:
@@ -76,7 +87,7 @@ def compute_sqlite_api_response(
         raw_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         ct = "application/json; charset=utf-8"
 
-    etag = sup.make_api_etag(ver, route_key, canon_qs, code_sig=code_sig, extra=extra_tag)
+    etag = sup.make_api_etag(ver, route_key, canon_qs, code_sig=code_sig, extra=eff_extra)
     gz = sup.compress_if_beneficial(raw_bytes, ct)
     return sup.CachedApiResponse(etag=etag, content_type=ct, extra_headers=extra_hdrs, raw=raw_bytes, gz=gz), ver
 
@@ -161,11 +172,11 @@ def execute_sqlite_api_request(
                 return ApiExecutionResult(status=404, error_msg="未找到该会话")
             entry, actual_ver = res
             if use_cache:
-                if actual_ver == data_version:
-                    sup.API_RESPONSE_CACHE.put_if_generation(cache_key, entry, db_path, gen_before)
-                else:
+                if actual_ver != data_version:
                     # Sync replaced DB mid-flight: never store V2 response under V1 key.
                     sup.invalidate_db_version_cache(db_path)
+                elif entry.etag == expected_etag:
+                    sup.API_RESPONSE_CACHE.put_if_generation(cache_key, entry, db_path, gen_before)
             return ApiExecutionResult(status=200, entry=entry)
         except FileNotFoundError:
             return ApiExecutionResult(status=404, error_msg="dashboard.sqlite 不存在，请先执行同步")
@@ -200,6 +211,35 @@ def parse_sync_full_flag(raw_query: str, body_bytes: bytes) -> bool:
         except Exception:
             pass
     return False
+
+
+def parse_sync_offline_flag(raw_query: str, body_bytes: bytes, default: bool = True) -> bool:
+    """Parse optional offline-bundle flag (`?offline=0|1` or JSON `{"offline": false}`)."""
+    if raw_query:
+        for raw_val in urllib.parse.parse_qs(raw_query, keep_blank_values=False).get("offline", []):
+            val = raw_val.strip().lower()
+            if val in ("0", "false", "no"):
+                return False
+            if val in ("1", "true", "yes"):
+                return True
+    if body_bytes and body_bytes.strip():
+        try:
+            parsed = json.loads(body_bytes.decode("utf-8"))
+            if isinstance(parsed, dict) and "offline" in parsed:
+                flag = parsed.get("offline")
+                if isinstance(flag, bool):
+                    return flag
+                if isinstance(flag, int) and flag in (0, 1):
+                    return bool(flag)
+                if isinstance(flag, str):
+                    s = flag.strip().lower()
+                    if s in ("0", "false", "no"):
+                        return False
+                    if s in ("1", "true", "yes"):
+                        return True
+        except Exception:
+            pass
+    return default
 
 
 def parse_pricing_sync_families(body_bytes: bytes) -> list[str]:

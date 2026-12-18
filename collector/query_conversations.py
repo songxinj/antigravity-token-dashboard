@@ -74,6 +74,7 @@ def _build_conversations_cte(
         end_ts=bounds.end_ts,
         models=params.models,
         workspaces=params.workspaces,
+        exclude_workspaces=params.exclude_workspaces,
         alias="r",
     )
     if is_empty:

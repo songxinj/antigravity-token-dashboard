@@ -6,6 +6,9 @@
   var state = App.state;
 
   function handleSyncFailure(err, silent) {
+    if (App.isAbortError && App.isAbortError(err)) {
+      return;
+    }
     if (silent) {
       if (err && err.status === 409) {
         return;
@@ -84,7 +87,10 @@
       var startMs = Date.now();
       App.setSyncingUI(true, syncMode, silent);
 
-      App.fetchWithTimeout(syncMode === 'full' ? '/api/sync?full=1' : '/api/sync', {
+      var syncUrl = syncMode === 'full'
+        ? '/api/sync?full=1'
+        : (silent ? '/api/sync?offline=0' : '/api/sync');
+      App.fetchWithTimeout(syncUrl, {
         method: 'POST',
         cache: 'no-store'
       }, App.SYNC_TIMEOUT_MS[syncMode])
@@ -147,6 +153,17 @@
             } else if (state.preset === 'today' && state.lastRenderHourKey) {
               var nowHourKey = App.toLocalDateStr(nowDt) + ':' + App.pad2(nowDt.getHours());
               if (nowHourKey !== state.lastRenderHourKey) nextRange = App.computePresetRange('today', nowDt);
+            } else if (
+              state.preset === 'yesterday' ||
+              state.preset === '3d' ||
+              state.preset === '7d' ||
+              state.preset === '30d' ||
+              state.preset === '90d'
+            ) {
+              var relRange = App.computePresetRange(state.preset, nowDt);
+              if (relRange.startDate !== state.startDate || relRange.endDate !== state.endDate) {
+                nextRange = relRange;
+              }
             }
             if (nextRange) {
               state.startDate = nextRange.startDate;

@@ -6,7 +6,7 @@
   flex-direction: column;
   gap: 0;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .tools-section-head {
@@ -14,6 +14,7 @@
   padding: 14px 20px;
   background: var(--tile-bg);
   border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .tools-stats {
@@ -315,4 +316,9 @@ html[data-theme="dark"] .tool-sr-pill.is-low { background: rgba(244, 114, 126, 0
   .tools-stats .speed-stat { border-left: none !important; border-top: 1px solid var(--border); }
   .tools-stats .speed-stat:first-child { border-top: none; }
   .tools-cat-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .tools-section-head .info-popover {
+    left: auto;
+    right: -12px;
+    width: min(310px, calc(100vw - 36px));
+  }
 }

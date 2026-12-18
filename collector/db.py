@@ -1,4 +1,4 @@
-"""Atomic SQLite3 schema v2 builder and metadata reader for `data/dashboard.sqlite`."""
+"""Atomic SQLite3 schema v3 builder and metadata reader for `data/dashboard.sqlite`."""
 
 from __future__ import annotations
 
@@ -134,17 +134,56 @@ _INDEX_DDL = (
 )
 
 
+_HASH_LIST_CHUNK_SIZE = 4096
+
+
+def _update_sha256_compact_json(hasher: Any, obj: Any) -> None:
+    """Feed compact UTF-8 JSON bytes into `hasher` without materializing huge payloads in memory.
+
+    Produces the exact same byte stream as `json.dumps(obj, ensure_ascii=False, separators=(",", ":"))`
+    while chunking large lists (records / tool_calls) through C-accelerated `json.dumps`.
+    """
+    if isinstance(obj, dict):
+        hasher.update(b"{")
+        first = True
+        for k, v in obj.items():
+            if first:
+                first = False
+            else:
+                hasher.update(b",")
+            hasher.update(json.dumps(k, ensure_ascii=False).encode("utf-8"))
+            hasher.update(b":")
+            if isinstance(v, list) and len(v) > _HASH_LIST_CHUNK_SIZE:
+                _update_sha256_compact_json(hasher, v)
+            else:
+                hasher.update(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        hasher.update(b"}")
+        return
+    if isinstance(obj, list) and len(obj) > _HASH_LIST_CHUNK_SIZE:
+        hasher.update(b"[")
+        for offset in range(0, len(obj), _HASH_LIST_CHUNK_SIZE):
+            if offset > 0:
+                hasher.update(b",")
+            chunk_str = json.dumps(obj[offset:offset + _HASH_LIST_CHUNK_SIZE], ensure_ascii=False, separators=(",", ":"))
+            # Strip enclosing '[' and ']' from chunk serialization.
+            hasher.update(chunk_str[1:-1].encode("utf-8"))
+        hasher.update(b"]")
+        return
+    hasher.update(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
 def compute_data_version(
     payload: dict[str, Any],
     *,
     raw_json: str | None = None,
 ) -> str:
     """Compute deterministic 24-hex-char SHA-256 digest representing the dashboard payload."""
+    hasher = hashlib.sha256()
     if raw_json is not None:
-        encoded = raw_json.encode("utf-8")
+        hasher.update(raw_json.encode("utf-8"))
     else:
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:24]
+        _update_sha256_compact_json(hasher, payload)
+    return hasher.hexdigest()[:24]
 
 
 def _is_transient_sqlite_or_win_err(exc: Exception) -> bool:
@@ -181,7 +220,7 @@ def build_dashboard_sqlite(
     max_valid_ts: int | None = None,
     collect_elapsed_ms: int | None = None,
 ) -> str:
-    """Atomically build `dashboard.sqlite` (schema v2) with fsync and return `data_version`."""
+    """Atomically build `dashboard.sqlite` (schema v3) with fsync and return `data_version`."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     version = data_version or compute_data_version(payload, raw_json=raw_json)
     prepared = prepare_sqlite_rows(
@@ -201,8 +240,11 @@ def build_dashboard_sqlite(
         if tmp_path.exists():
             tmp_path.unlink()
         conn = sqlite3.connect(str(tmp_path), isolation_level=None)
-        conn.execute("PRAGMA journal_mode = DELETE")
+        conn.execute("PRAGMA page_size = 8192")
+        conn.execute("PRAGMA journal_mode = OFF")
         conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("PRAGMA locking_mode = EXCLUSIVE")
+        conn.execute("PRAGMA cache_size = -32768")
         conn.execute("PRAGMA temp_store = MEMORY")
         conn.executescript(_SCHEMA_DDL)
 

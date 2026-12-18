@@ -49,8 +49,10 @@
     state.serverMeta = null;
     state.dataVersion = '';
     state.serverConvPage = null;
-    state.convLoading = false;
-    state.drawerLoading = false;
+    if (typeof App.setConvTableLoading === 'function') App.setConvTableLoading(false);
+    else state.convLoading = false;
+    if (typeof App.setDrawerLoadingUI === 'function') App.setDrawerLoadingUI(false);
+    else state.drawerLoading = false;
 
     var dataSyncMs = App.extractLastSyncMs ? App.extractLastSyncMs(data) : null;
     if (dataSyncMs !== null) {
@@ -88,7 +90,11 @@
     state.convToolIdx = new Array(nConv);
     if (Array.isArray(data.tool_calls)) {
       for (var tci = 0; tci < data.tool_calls.length; tci++) {
-        var tcConv = data.tool_calls[tci][1];
+        var tcRow = data.tool_calls[tci];
+        if (!Array.isArray(tcRow) || tcRow.length < 6) continue;
+        var tcTs = Number(tcRow[0]);
+        if (!isFinite(tcTs)) continue;
+        var tcConv = tcRow[1];
         if (tcConv >= 0 && tcConv < nConv) {
           var tcList = state.convToolIdx[tcConv];
           if (!tcList) {
@@ -195,7 +201,12 @@
     if (preserveFilter) {
       App.applyPreservedFilter(preserveFilter);
     } else {
+      // 先关闭旧抽屉，再应用 URL 初始状态，防止 ?conv=<id> 深链抽屉被误关闭
+      if (state.drawer && typeof App.closeDrawer === 'function') {
+        App.closeDrawer();
+      }
       App.resetFiltersToDefault(false);
+      if (typeof App.applyInitialUrlState === 'function') App.applyInitialUrlState();
     }
 
     // 4. 仅在抽屉当前仍处于打开状态时重映射会话下标，绝不复活用户已关闭的抽屉（防滚动锁死与不可见焦点陷阱）
@@ -212,8 +223,6 @@
       } else if (typeof App.closeDrawer === 'function') {
         App.closeDrawer();
       }
-    } else if (state.drawer && !preserveFilter && typeof App.closeDrawer === 'function') {
-      App.closeDrawer();
     }
 
     App.populateFilterOptions();
@@ -235,6 +244,10 @@
 
   function showEmptyState() {
     if (App.abortAllApiChannels) App.abortAllApiChannels();
+    if (typeof App.setConvTableLoading === 'function') App.setConvTableLoading(false);
+    else state.convLoading = false;
+    if (typeof App.setDrawerLoadingUI === 'function') App.setDrawerLoadingUI(false);
+    else state.drawerLoading = false;
     state.raw = null;
     state.agg = null;
     state.serverMeta = null;
@@ -297,8 +310,10 @@
     if (!state.raw) return;
     if (state.dataMode === 'server') {
       App.refreshServerDashboard();
+      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
       return;
     }
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     state.agg = App.aggregateRecords();
     var widths = App.measureDashboardChartWidths();
     App.renderKpis(state.agg);

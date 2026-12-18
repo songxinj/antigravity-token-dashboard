@@ -1135,7 +1135,7 @@ class SqliteHttpApiTests(unittest.TestCase):
                 self.assertTrue(is_dashboard_sqlite_fresh(db_p, s3["data_version"]))
 
     def test_api_lru_cache_hit_eviction_invalidation_and_submodule_order(self) -> None:
-        import server_support as sup
+        from server_core import support as sup
 
         # 1. Verify hot-reload dependency order includes all split query modules
         order = list(server.COLLECTOR_SUBMODULE_ORDER)
@@ -1259,6 +1259,82 @@ class SqliteHttpApiTests(unittest.TestCase):
         self.assertEqual(json.loads(raw_race.decode("utf-8"))["data_version"], "v2-raced-version")
         # Must NOT have stored the mismatched V2 payload under V1 cache key!
         self.assertEqual(server.API_RESPONSE_CACHE.stats()["size"], 0)
+
+    def test_scoped_heatmap_explicit_bounds_exclude_workspace_and_single_day_all_cache(self) -> None:
+        server.API_RESPONSE_CACHE.clear()
+
+        # 1. preset=7d with explicit OLD [start, end) + heatmap_scope=7d must NOT reuse stale main heat
+        old_s = _utc_ts(2026, 11, 10, 0, 0, 0, -480)
+        old_e = _utc_ts(2026, 11, 11, 0, 0, 0, -480)
+        st_hm, _, raw_hm = self._req(
+            "GET",
+            f"/api/overview?preset=7d&start={old_s}&end={old_e}&heatmap_scope=7d&tz_offset=-480&now_ts={self.now_ts}",
+        )
+        self.assertEqual(st_hm, 200)
+        body_hm = json.loads(raw_hm.decode("utf-8"))
+        # Main query [Nov 10, Nov 11) has 0 tokens, but live 7d scoped heatmap includes Nov 21..27 records
+        self.assertEqual(body_hm["kpi"]["total"], 0)
+        self.assertGreater(body_hm["heatmap"]["total"], 0)
+
+        # 2. exclude_workspace produces exact complement of workspace filter with distinct ETag
+        st_m, _, raw_m = self._req("GET", "/api/meta")
+        self.assertEqual(st_m, 200)
+        ws_names = [w["name"] for w in json.loads(raw_m.decode("utf-8"))["workspaces"]]
+        self.assertGreaterEqual(len(ws_names), 2)
+        keep_ws = ws_names[0]
+        excl_qs = "&".join(f"exclude_workspace={urllib.parse.quote(w)}" for w in ws_names[1:])
+        st_inc, h_inc, raw_inc = self._req(
+            "GET",
+            f"/api/overview?preset=all&workspace={urllib.parse.quote(keep_ws)}&tz_offset=-480&now_ts={self.now_ts}",
+        )
+        st_exc, h_exc, raw_exc = self._req(
+            "GET",
+            f"/api/overview?preset=all&{excl_qs}&tz_offset=-480&now_ts={self.now_ts}",
+        )
+        self.assertEqual(st_inc, 200)
+        self.assertEqual(st_exc, 200)
+        inc_total = json.loads(raw_inc.decode("utf-8"))["kpi"]["total"]
+        exc_total = json.loads(raw_exc.decode("utf-8"))["kpi"]["total"]
+        self.assertGreater(inc_total, 0)
+        self.assertEqual(inc_total, exc_total)
+        self.assertNotEqual(h_inc.get("etag"), h_exc.get("etag"))
+
+        # 3. Single-day dataset on preset=all hitting today must NOT cache stale ETag across 60s buckets
+        with tempfile.TemporaryDirectory() as tmp:
+            single_db = Path(tmp) / "dashboard.sqlite"
+            today_ts = _utc_ts(2026, 11, 27, 9, 15, 0, -480)
+            single_payload = {
+                "generated_at": "2026-11-27T10:00:00+08:00",
+                "root": tmp,
+                "models": ["Gemini 4 Neon (High)"],
+                "tools": [],
+                "conversations": [{"id": "c-today", "title": "Today Only", "workspace": "ws-a"}],
+                "records": [[today_ts, 0, 0, 1000, 200, 300, 2.0, 0]],
+                "tool_calls": [],
+            }
+            build_dashboard_sqlite(single_db, single_payload)
+            orig_out = self.httpd.out_dir
+            self.httpd.out_dir = Path(tmp)
+            server.API_RESPONSE_CACHE.clear()
+            try:
+                t0 = _utc_ts(2026, 11, 27, 9, 30, 0, -480)
+                st1, h1, b1 = self._req("GET", f"/api/overview?preset=all&tz_offset=-480&now_ts={t0}")
+                st2, h2, b2 = self._req("GET", f"/api/overview?preset=all&tz_offset=-480&now_ts={t0 + 3600}")
+                self.assertEqual(st1, 200)
+                self.assertEqual(st2, 200)
+                self.assertEqual(json.loads(b1.decode("utf-8"))["trend"]["mode"], "today")
+                self.assertEqual(json.loads(b2.decode("utf-8"))["trend"]["mode"], "today")
+                self.assertNotEqual(h1.get("etag"), h2.get("etag"))
+                # Stale ETag from t0 must NOT 304 at t0 + 3600
+                st3, _, _ = self._req(
+                    "GET",
+                    f"/api/overview?preset=all&tz_offset=-480&now_ts={t0 + 3600}",
+                    headers={"If-None-Match": h1.get("etag") or ""},
+                )
+                self.assertEqual(st3, 200)
+            finally:
+                self.httpd.out_dir = orig_out
+                server.API_RESPONSE_CACHE.clear()
 
 
 if __name__ == "__main__":

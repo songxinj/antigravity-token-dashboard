@@ -218,13 +218,14 @@
     };
   }
 
-  // D6：滚动近 24 小时采用精确整点槽覆盖 [safeEnd - 86399, safeEnd]（共 86400s），并在首尾提示框标出精确分钟段
+  // D6：滚动近 24 小时采用精确整点槽覆盖 [safeEnd - 86399, safeEnd]（共 86400s），按 UTC 秒步进避免 DST 重复/跳槽
   function buildRolling24hTimeline(hits, endSec) {
     var safeEnd = endSec > 0 ? Math.floor(endSec) : Math.ceil(Date.now() / 60000) * 60;
     var startSec = safeEnd - 86399;
     var startDt = new Date(startSec * 1000);
     var endDt = new Date(safeEnd * 1000);
-    var endHourEpoch = Math.floor(new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate(), endDt.getHours(), 0, 0, 0).getTime() / 1000);
+    var startHourEpoch = startSec - startDt.getMinutes() * 60 - startDt.getSeconds();
+    var endHourEpoch = safeEnd - endDt.getMinutes() * 60 - endDt.getSeconds();
     var pad2 = App.pad2;
 
     var slotStarts = [];
@@ -234,9 +235,9 @@
     var speeds = [];
 
     for (var s = 0; s < 27; s++) {
-      var dt = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate(), startDt.getHours() + s, 0, 0, 0);
-      var epoch = Math.floor(dt.getTime() / 1000);
+      var epoch = startHourEpoch + s * 3600;
       if (epoch > endHourEpoch && s > 0) break;
+      var dt = new Date(epoch * 1000);
       slotStarts.push(epoch);
       var mmdd = pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
       var hh = pad2(dt.getHours());

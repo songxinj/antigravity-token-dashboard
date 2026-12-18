@@ -41,6 +41,8 @@ from collector.models import (
     max_valid_epoch_sec,
 )
 from collector.outputs import (  # noqa: F401
+    _SNAPSHOT_FILES,
+    _SQLITE_ONLY_SNAPSHOT_FILES,
     _escape_json_for_js,
     align_subagent_workspaces_with_roots,
     compute_summary_stats,
@@ -319,9 +321,10 @@ def run_collect(
     verbose: bool = True,
     *,
     use_cache: bool = True,
+    write_offline: bool = True,
     lock_timeout_sec: float | None = None,
 ) -> dict[str, Any]:
-    """Run read-only collection, update incremental cache, write data.js, data.json & dashboard.sqlite."""
+    """Run read-only collection, update incremental cache, and atomically publish SQLite (+ optional offline JSON/JS)."""
     t0 = time.perf_counter()
     default_root_path = Path(os.path.expanduser("~/.gemini/antigravity")).resolve()
     root_path = (
@@ -352,7 +355,9 @@ def run_collect(
     )
     with interprocess_file_lock(out_path / ".collect.lock", timeout_sec=effective_timeout):
         recover_interrupted_snapshot(out_path)
-        stats = _run_collect_locked(root_path, out_path, is_default_root, use_cache, t0)
+        stats = _run_collect_locked(
+            root_path, out_path, is_default_root, use_cache, t0, write_offline=write_offline
+        )
 
     if verbose:
         print_summary(stats, out_path / "data.js", out_path / "data.json")
@@ -365,6 +370,8 @@ def _run_collect_locked(
     is_default_root: bool,
     use_cache: bool,
     t0: float,
+    *,
+    write_offline: bool = True,
 ) -> dict[str, Any]:
     cache_path = out_path / CACHE_FILENAME
     js_path = out_path / "data.js"
@@ -389,7 +396,7 @@ def _run_collect_locked(
         root_path, is_default_root, brain_artifacts.members_fp
     )
 
-    if use_cache:
+    if use_cache and not brain_artifacts.swarm_read_failed:
         fast_stats = try_unchanged_fast_path(
             loaded_doc=loaded_doc,
             root_dir=root_path,
@@ -397,12 +404,14 @@ def _run_collect_locked(
             db_candidates_map=db_candidates_map,
             brain_artifacts=brain_artifacts,
             current_meta_fp=current_meta_fp,
+            include_offline=write_offline,
         )
         if fast_stats is not None:
             fast_stats["elapsed_ms"] = int(round((time.perf_counter() - t0) * 1000))
             fast_stats["js_path"] = str(js_path)
             fast_stats["json_path"] = str(json_path)
             fast_stats["db_path"] = str(db_path)
+            fast_stats["write_offline"] = bool(write_offline)
             return fast_stats
 
     valid_upper = max_valid_epoch_sec()
@@ -420,11 +429,15 @@ def _run_collect_locked(
 
     collect_elapsed_ms = max(0, int(round((time.perf_counter() - t0) * 1000)))
     payload["summary"] = {"collect_elapsed_ms": collect_elapsed_ms}
-    json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    json_str = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) if write_offline else None
+    snapshot_files = _SNAPSHOT_FILES if write_offline else _SQLITE_ONLY_SNAPSHOT_FILES
 
     with managed_scratch_dir(out_path) as scratch:
         incoming = scratch / "snapshot" / "incoming"
-        write_outputs(incoming, payload, json_str=json_str)
+        if write_offline:
+            write_outputs(incoming, payload, json_str=json_str)
+        else:
+            incoming.mkdir(parents=True, exist_ok=True)
         data_version = build_dashboard_sqlite(
             incoming / DB_FILENAME,
             payload,
@@ -432,7 +445,7 @@ def _run_collect_locked(
             max_valid_ts=valid_upper,
             collect_elapsed_ms=collect_elapsed_ms,
         )
-        publish_snapshot(out_path, incoming)
+        publish_snapshot(out_path, incoming, snapshot_files=snapshot_files)
 
     elapsed_ms = max(0, int(round((time.perf_counter() - t0) * 1000)))
     stats = compute_summary_stats(
@@ -447,14 +460,19 @@ def _run_collect_locked(
     stats["json_path"] = str(json_path)
     stats["db_path"] = str(db_path)
     stats["data_version"] = data_version
+    stats["write_offline"] = bool(write_offline)
 
     next_entries = cache_out.get("entries")
     if isinstance(next_entries, dict):
         try:
-            outputs_fp = _build_outputs_fingerprint(out_path)
+            outputs_fp = _build_outputs_fingerprint(out_path, include_offline=write_offline)
             all_ids_count = len(set(db_candidates_map) | set(brain_artifacts.transcript_map))
             metadata_ok = bool(cache_out.get("metadata_ok", True))
-            can_fast_path = metadata_ok and (len(next_entries) == all_ids_count)
+            can_fast_path = (
+                metadata_ok
+                and (not brain_artifacts.swarm_read_failed)
+                and (len(next_entries) == all_ids_count)
+            )
             new_meta_fp = current_meta_fp if can_fast_path else None
             new_outputs_fp = outputs_fp if can_fast_path else None
             new_last_stats = stats if can_fast_path else None

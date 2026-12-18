@@ -195,10 +195,10 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   .speed-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .speed-stat:nth-child(4) {
+  .speed-stats .speed-stat:nth-child(4) {
     border-left: none;
   }
-  .speed-stat:nth-child(n + 4) {
+  .speed-stats .speed-stat:nth-child(n + 4) {
     border-top: 1px solid var(--border);
   }
   .filter-group-end {
@@ -282,11 +282,11 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   .speed-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .speed-stat {
+  .speed-stats .speed-stat {
     border-left: none !important;
     border-top: 1px solid var(--border);
   }
-  .speed-stat:nth-child(-n + 2) {
+  .speed-stats .speed-stat:nth-child(-n + 2) {
     border-top: none;
   }
   .search-input {

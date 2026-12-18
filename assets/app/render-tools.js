@@ -5,6 +5,7 @@
 
   function fmtToolDuration(sec) {
     if (sec === null || sec === undefined || !isFinite(sec)) return '—';
+    if (sec <= 0) return '0 s';
     if (sec < 0.01) return '<0.01 s';
     if (sec < 10) return sec.toFixed(2) + ' s';
     return App.fmtDuration(sec);

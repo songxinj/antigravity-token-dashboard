@@ -1,0 +1,78 @@
+<!-- 输出速度 -->
+<section class="speed-section" id="speedSection" aria-label="输出速度">
+  <div class="section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">输出速度</h2>
+      <div class="info-wrap" id="speedInfoWrap">
+        <button type="button" class="info-btn" id="speedInfoBtn" aria-label="查看输出速度说明" aria-expanded="false" aria-controls="speedInfoPopover">i</button>
+        <div class="info-popover glass-popover" id="speedInfoPopover" role="tooltip" hidden>
+          优先使用 Antigravity 原生对话计时（首 Token 延迟 + 流式输出耗时，含思考 Token）；缺少原生计时的旧日志自动回退为相邻步骤时间差估算。
+        </div>
+      </div>
+    </div>
+    <span class="meta-pill tabular-nums" id="speedSampleBadge">有效样本 0 条</span>
+  </div>
+
+  <div class="speed-stats card">
+    <div class="speed-stat">
+      <div class="speed-stat-k">加权平均速度</div>
+      <div class="speed-stat-v tabular-nums" id="speedValWeighted">—</div>
+      <div class="speed-stat-sub tabular-nums" id="speedSubWeighted">Σout_有效 / Σdur</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">P50 速度</div>
+      <div class="speed-stat-v tabular-nums" id="speedValP50">—</div>
+      <div class="speed-stat-sub tabular-nums" id="speedSubP50">中位输出速度</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">P90 速度</div>
+      <div class="speed-stat-v tabular-nums" id="speedValP90">—</div>
+      <div class="speed-stat-sub tabular-nums" id="speedSubP90">高分段速度表现</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">平均生成耗时</div>
+      <div class="speed-stat-v tabular-nums" id="speedValAvgDur">—</div>
+      <div class="speed-stat-sub tabular-nums" id="speedSubAvgDur">Σdur / 有效样本数</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">样本覆盖率</div>
+      <div class="speed-stat-v tabular-nums" id="speedValCoverage">0.0%</div>
+      <div class="speed-stat-sub tabular-nums" id="speedSubCoverage">有效样本 / 总请求</div>
+    </div>
+  </div>
+
+  <div class="charts-grid charts-grid-a speed-charts-row">
+    <article class="chart-card card">
+      <div class="chart-header">
+        <div>
+          <h3 class="chart-title" id="speedTrendTitle">输出速度趋势</h3>
+          <p class="chart-sub" id="speedTrendSub">P50 与 P90 输出速度（tok/s）</p>
+        </div>
+      </div>
+      <div class="chart-body" id="chartSpeedTrend"></div>
+    </article>
+
+    <article class="chart-card card">
+      <div class="chart-header">
+        <div>
+          <h3 class="chart-title">速度分布</h3>
+          <p class="chart-sub">按 tok/s 区间统计有效请求数</p>
+        </div>
+      </div>
+      <div class="chart-body" id="chartSpeedHist"></div>
+    </article>
+  </div>
+
+  <article class="chart-card card speed-models-card">
+    <div class="chart-header">
+      <div>
+        <h3 class="chart-title">模型速度排行</h3>
+        <p class="chart-sub" id="speedModelsSub">按 P50 降序（样本 ≥ 10）</p>
+      </div>
+    </div>
+    <div class="speed-models-grid">
+      <div class="chart-body" id="chartSpeedModels"></div>
+      <div class="chart-body" id="chartSpeedModels2"></div>
+    </div>
+  </article>
+</section>

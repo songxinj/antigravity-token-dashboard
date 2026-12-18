@@ -9,7 +9,7 @@ import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 
-from server_cache import (  # noqa: F401
+from server_core.cache import (  # noqa: F401
     _DB_VERSION_CACHE,
     _DB_VERSION_LOCK,
     _FILE_CACHE,
@@ -34,7 +34,7 @@ from server_cache import (  # noqa: F401
     read_file_bytes_and_stat_with_retry,
     read_file_bytes_with_retry,
 )
-from server_reload import (  # noqa: F401
+from server_core.reload import (  # noqa: F401
     COLLECTOR_SUBMODULE_ORDER,
     MODULE_RWLOCK,
     CompiledCollectBundle,

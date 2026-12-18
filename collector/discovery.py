@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from collector.metadata import iter_source_roots
+from collector.models import log_stderr
 
 _MEMBERS_CACHE_LOCK = threading.Lock()
 # Maps normcase(path) -> (mtime_ns, size, cleaned_title)
@@ -26,6 +27,7 @@ class BrainArtifacts(NamedTuple):
     transcript_stats: dict[str, tuple[int, int]]
     swarm_titles: dict[str, str]
     members_fp: list[list[Any]]
+    swarm_read_failed: bool = False
 
 
 def _stat_file_pair(path: Path) -> tuple[int, int]:
@@ -81,8 +83,12 @@ def _read_swarm_title_cached(
     mtime_ns: int,
     size: int,
     prev_swarm_cache: dict[str, list[Any]] | None = None,
-) -> str:
-    """Read Swarm title from members.json only when (mtime_ns, size) changed."""
+) -> tuple[bool, str]:
+    """Read Swarm title from members.json only when (mtime_ns, size) changed.
+
+    Returns `(ok, cleaned_title)`. Never caches transient read/parse failures so a
+    temporary file lock or mid-write partial JSON cannot permanently lose a Swarm title.
+    """
     norm_key = os.path.normcase(mem_str)
 
     if prev_swarm_cache is not None:
@@ -98,12 +104,12 @@ def _read_swarm_title_cached(
                 if len(_MEMBERS_TITLE_CACHE) >= _MAX_MEMBERS_CACHE_ENTRIES:
                     _MEMBERS_TITLE_CACHE.clear()
                 _MEMBERS_TITLE_CACHE[norm_key] = (mtime_ns, size, prev[2])
-            return prev[2]
+            return True, prev[2]
 
     with _MEMBERS_CACHE_LOCK:
         cached = _MEMBERS_TITLE_CACHE.get(norm_key)
         if cached is not None and cached[0] == mtime_ns and cached[1] == size:
-            return cached[2]
+            return True, cached[2]
 
     cleaned = ""
     try:
@@ -113,14 +119,15 @@ def _read_swarm_title_cached(
             t = parsed.get("title")
             if isinstance(t, str):
                 cleaned = " ".join(t.split())
-    except Exception:
-        cleaned = ""
+    except Exception as exc:
+        log_stderr(f"[警告] 读取 Swarm members.json 失败 ({mem_str}: {exc})，跳过缓存")
+        return False, ""
 
     with _MEMBERS_CACHE_LOCK:
         if len(_MEMBERS_TITLE_CACHE) >= _MAX_MEMBERS_CACHE_ENTRIES:
             _MEMBERS_TITLE_CACHE.clear()
         _MEMBERS_TITLE_CACHE[norm_key] = (mtime_ns, size, cleaned)
-    return cleaned
+    return True, cleaned
 
 
 def discover_conversation_db_candidates(
@@ -138,6 +145,12 @@ def discover_conversation_db_candidates(
         try:
             entries = os.scandir(cdir)
         except FileNotFoundError:
+            continue
+        except OSError as exc:
+            # Primary root scan failures must abort to protect the existing snapshot; skip optional siblings only.
+            if dir_rank == 0:
+                raise
+            log_stderr(f"[警告] 扫描兄弟会话目录失败 ({cdir}: {exc})，已跳过")
             continue
 
         db_files: dict[str, tuple[Path, int, int]] = {}
@@ -201,13 +214,19 @@ def discover_brain_artifacts(
     swarm_titles: dict[str, str] = {}
     swarm_title_rank: dict[str, tuple[int, int]] = {}
     members_fp: list[list[Any]] = []
+    swarm_read_failed = False
 
-    for src_root in iter_source_roots(root_dir, is_default_root):
+    for dir_rank, src_root in enumerate(iter_source_roots(root_dir, is_default_root)):
         bdir = src_root / "brain"
         root_key = _norm_root_key(src_root)
         try:
             entries = os.scandir(bdir)
         except FileNotFoundError:
+            continue
+        except OSError as exc:
+            if dir_rank == 0:
+                raise
+            log_stderr(f"[警告] 扫描兄弟 brain 目录失败 ({bdir}: {exc})，已跳过")
             continue
         conv_dirs = []
         with entries:
@@ -243,10 +262,12 @@ def discover_brain_artifacts(
                 mem_mtime_ns = int(mst.st_mtime_ns)
                 mem_size = int(mst.st_size)
                 members_fp.append([conv_id, mem_str, mem_mtime_ns, mem_size])
-                cleaned = _read_swarm_title_cached(
+                read_ok, cleaned = _read_swarm_title_cached(
                     mem_str, mem_mtime_ns, mem_size, prev_swarm_cache=prev_swarm_cache
                 )
-                if swarm_cache_out is not None:
+                if not read_ok:
+                    swarm_read_failed = True
+                elif swarm_cache_out is not None:
                     swarm_cache_out[os.path.normcase(mem_str)] = [mem_mtime_ns, mem_size, cleaned]
                 if cleaned:
                     mem_rank = (mem_mtime_ns, mem_size)
@@ -262,6 +283,7 @@ def discover_brain_artifacts(
         transcript_stats=transcript_stats,
         swarm_titles=swarm_titles,
         members_fp=members_fp,
+        swarm_read_failed=swarm_read_failed,
     )
 
 

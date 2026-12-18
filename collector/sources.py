@@ -126,6 +126,7 @@ def _extract_single_conversation(
 
         if res.raw_records:
             if any(r.kind == KIND_REGULAR for r in res.raw_records):
+                transcript_ok = getattr(res, "transcript_ok", True)
                 return ExtractedConversation(
                     conv_id=conv_id,
                     source_kind="native_db",
@@ -134,8 +135,8 @@ def _extract_single_conversation(
                     first_user_content=res.first_user_content,
                     step_models=res.step_models,
                     default_enum=res.default_enum,
-                    first_user_checked=need_first_user,
-                    cacheable=not any_db_failed,
+                    first_user_checked=need_first_user and transcript_ok,
+                    cacheable=(not any_db_failed) and transcript_ok,
                     used_meta_ts=used_meta_ts,
                     ctx_limit=res.ctx_limit,
                     compactions=res.compactions,
@@ -144,8 +145,13 @@ def _extract_single_conversation(
             if best_special_db is None or len(res.raw_records) > len(best_special_db.raw_records):
                 best_special_db = res
 
+    fb_user_msgs = 0
+    fb_first_user: str | None = None
+    fb_compactions = 0
+    fb_tools: list[RawToolCall] = []
+    fb_scanned = False
+
     if transcript_path is not None and transcript_path.is_file():
-        fb_tools: list[RawToolCall] = []
         try:
             fb_records, fb_user_msgs, fb_first_user, fb_compactions = (
                 _collect_transcript_raw_with_compactions(
@@ -156,6 +162,7 @@ def _extract_single_conversation(
                     raw_tools_out=fb_tools,
                 )
             )
+            fb_scanned = True
         except Exception as exc:
             log_stderr(f"[警告] 读取 transcript 失败 ({conv_id[:8]}: {exc})，跳过")
             if best_special_db is not None:
@@ -194,6 +201,7 @@ def _extract_single_conversation(
         if best_special_db is not None:
             fb_regular = [r for r in fb_records if r.kind == KIND_REGULAR]
             merged_records = sorted([*fb_regular, *best_special_db.raw_records], key=lambda r: r.ts)
+            special_tr_ok = getattr(best_special_db, "transcript_ok", True)
             return ExtractedConversation(
                 conv_id=conv_id,
                 source_kind="transcript" if fb_regular else "native_db",
@@ -203,7 +211,7 @@ def _extract_single_conversation(
                 step_models=merged_step_models,
                 default_enum=merged_default_enum,
                 first_user_checked=True,
-                cacheable=not any_db_failed,
+                cacheable=(not any_db_failed) and special_tr_ok,
                 used_meta_ts=used_meta_ts,
                 ctx_limit=best_ctx_limit,
                 compactions=max(best_db_compactions, best_special_db.compactions, fb_compactions),
@@ -215,7 +223,7 @@ def _extract_single_conversation(
                 conv_id=conv_id,
                 source_kind="transcript",
                 raw_records=fb_records,
-                user_msgs=fb_user_msgs,
+                user_msgs=max(best_user_msgs, fb_user_msgs),
                 first_user_content=fb_first_user,
                 step_models=merged_step_models,
                 default_enum=merged_default_enum,
@@ -228,34 +236,35 @@ def _extract_single_conversation(
             )
 
     if best_special_db is not None:
+        special_tr_ok = getattr(best_special_db, "transcript_ok", True)
         return ExtractedConversation(
             conv_id=conv_id,
             source_kind="native_db",
             raw_records=best_special_db.raw_records,
-            user_msgs=max(best_user_msgs, best_special_db.user_msgs),
-            first_user_content=best_special_db.first_user_content,
+            user_msgs=max(best_user_msgs, best_special_db.user_msgs, fb_user_msgs),
+            first_user_content=fb_first_user or best_special_db.first_user_content,
             step_models=merged_step_models,
             default_enum=merged_default_enum,
-            first_user_checked=need_first_user,
-            cacheable=not any_db_failed,
+            first_user_checked=(fb_scanned or need_first_user) and special_tr_ok,
+            cacheable=(not any_db_failed) and special_tr_ok,
             used_meta_ts=used_meta_ts,
             ctx_limit=best_ctx_limit,
-            compactions=max(best_db_compactions, best_special_db.compactions),
-            raw_tools=list(best_special_db.raw_tools) if best_special_db.raw_tools else best_db_tools,
+            compactions=max(best_db_compactions, best_special_db.compactions, fb_compactions),
+            raw_tools=list(best_special_db.raw_tools) if best_special_db.raw_tools else (best_db_tools or fb_tools),
         )
 
     return ExtractedConversation(
         conv_id=conv_id,
         source_kind="empty",
         raw_records=[],
-        user_msgs=best_user_msgs,
-        first_user_content=None,
+        user_msgs=max(best_user_msgs, fb_user_msgs),
+        first_user_content=fb_first_user,
         step_models=merged_step_models,
         default_enum=merged_default_enum,
-        first_user_checked=need_first_user,
+        first_user_checked=fb_scanned or need_first_user,
         cacheable=(not any_db_failed),
         used_meta_ts=used_meta_ts,
         ctx_limit=best_ctx_limit,
-        compactions=best_db_compactions,
-        raw_tools=best_db_tools,
+        compactions=max(best_db_compactions, fb_compactions),
+        raw_tools=best_db_tools or fb_tools,
     )

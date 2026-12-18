@@ -47,7 +47,8 @@
     var peakWdVal = Number(hm.busiest_day_total) || 0;
 
     var periods = [];
-    var domPeriod = null;
+    var explicitDom = null;
+    var bestPeriod = null;
     var bestVal = -1;
     for (var i = 0; i < hm.bands.length; i++) {
       var b = hm.bands[i];
@@ -62,14 +63,14 @@
       };
       periods.push(item);
       if (item.isDom) {
-        domPeriod = item;
+        explicitDom = item;
       }
       if (bVal > bestVal) {
         bestVal = bVal;
-        if (!domPeriod) domPeriod = item;
+        bestPeriod = item;
       }
     }
-    if (!domPeriod && periods.length) domPeriod = periods[0];
+    var domPeriod = explicitDom || bestPeriod || (periods.length ? periods[0] : null);
 
     return {
       total: total,

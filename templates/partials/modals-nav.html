@@ -1,0 +1,119 @@
+<nav id="quickNavDock" class="quick-nav-dock" aria-label="页面快速导航" hidden>
+  <span class="quick-nav-indicator" id="quickNavIndicator" aria-hidden="true"></span>
+  <button type="button" class="qnav-btn is-active" data-nav-target="kpiGrid" aria-current="location">概览</button>
+  <button type="button" class="qnav-btn" data-nav-target="trendSection">趋势</button>
+  <button type="button" class="qnav-btn" data-nav-target="toolsSection">工具</button>
+  <button type="button" class="qnav-btn" data-nav-target="workspaceSection">工作区</button>
+  <button type="button" class="qnav-btn" data-nav-target="heatmapSection">热力图</button>
+  <button type="button" class="qnav-btn" data-nav-target="speedSection">速度</button>
+  <button type="button" class="qnav-btn" data-nav-target="tableSection">明细</button>
+  <span class="qnav-sep" aria-hidden="true"></span>
+  <button type="button" class="qnav-top-btn" id="quickNavTopBtn" aria-label="回到顶部" title="回到顶部">
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M8 12.5V3.5M4 7.2L8 3.2l4 4" />
+    </svg>
+  </button>
+</nav>
+
+<div class="modal-backdrop" id="syncGuideBackdrop" hidden></div>
+<div class="modal-dialog glass-popover" id="syncGuideModal" role="dialog" aria-modal="true" aria-labelledby="syncGuideTitle" tabindex="-1" hidden>
+  <div class="modal-header">
+    <h2 class="modal-title" id="syncGuideTitle">启用本地一键同步</h2>
+    <button type="button" class="drawer-close" id="syncGuideCloseBtn" aria-label="关闭提示框">
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  </div>
+  <div class="modal-body">
+    <p class="modal-desc">
+      当前处于离线文件模式（<code>file://</code>）或未检测到本地同步服务。请<strong>双击 <code>refresh.bat</code>（或运行 <code>python server.py</code>）以启用一键同步</strong>。
+    </p>
+    <p class="modal-desc modal-desc-sub">
+      如果已通过命令行手动导出 <code>data.json</code>，也可以直接点击下方按钮导入。
+    </p>
+  </div>
+  <div class="modal-actions">
+    <button type="button" class="btn" id="syncGuideCancelBtn">知道了</button>
+    <button type="button" class="btn btn-accent" id="syncGuideImportBtn">导入 JSON</button>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="pricingBackdrop" hidden></div>
+<div class="modal-dialog pricing-modal glass-popover" id="pricingModal" role="dialog" aria-modal="true" aria-labelledby="pricingModalTitle" tabindex="-1" hidden>
+  <div class="modal-header">
+    <div class="pricing-modal-head-text">
+      <h2 class="modal-title" id="pricingModalTitle">模型参考单价设置</h2>
+      <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075；在线模式自动持久化至本地 data/settings.json</p>
+    </div>
+    <button type="button" class="drawer-close" id="pricingCloseBtn" aria-label="关闭单价设置" title="关闭 (Esc)">
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  </div>
+
+  <div class="pricing-toolbar">
+    <div class="pricing-toolbar-left">
+      <div class="segmented cost-currency-group" id="pricingCurrencyGroup" role="group" aria-label="计价币种">
+        <button type="button" class="seg-btn active" data-currency="USD" aria-pressed="true">$ USD</button>
+        <button type="button" class="seg-btn" data-currency="CNY" aria-pressed="false">¥ CNY</button>
+      </div>
+      <label class="pricing-rate-field" for="pricingRateInput" title="默认汇率参考 2026-11-27 人民币汇率中间价 6.7075">
+        <span class="pricing-rate-label">汇率 1 USD =</span>
+        <input type="number" id="pricingRateInput" class="pricing-rate-input tabular-nums" step="any" min="0.01" value="6.7075" aria-label="美元对人民币汇率" />
+        <span class="pricing-rate-unit">CNY</span>
+      </label>
+    </div>
+    <div class="pricing-toolbar-right">
+      <div class="pricing-search-wrap">
+        <svg class="search-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <circle cx="9" cy="9" r="5.5" />
+          <path d="M13.5 13.5L17 17" />
+        </svg>
+        <input type="search" id="pricingSearchInput" class="pricing-search-input" placeholder="搜索模型名称…" autocomplete="off" />
+      </div>
+      <button type="button" class="btn pricing-toolbar-btn pricing-sync-btn" id="pricingSyncBtn" title="实时拉取最新 USD/CNY 汇率与公开 API 模型参考单价">
+        <svg class="sync-icon" viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M16.5 9.5a6.5 6.5 0 0 1-11.2 4.5M3.5 10.5a6.5 6.5 0 0 1 11.2-4.5" />
+          <path d="M14.7 3.2v3h-3M5.3 16.8v-3h3" />
+        </svg>
+        <span class="pricing-sync-text">同步最新价格</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="pricing-table-wrap">
+    <table class="pricing-table">
+      <thead>
+        <tr>
+          <th class="col-pricing-model">模型</th>
+          <th class="col-pricing-num">输入 ($/1M)</th>
+          <th class="col-pricing-num">缓存读取 ($/1M)</th>
+          <th class="col-pricing-num">输出 ($/1M)</th>
+          <th class="col-pricing-cost">当前筛选预估</th>
+        </tr>
+      </thead>
+      <tbody id="pricingTableBody"></tbody>
+    </table>
+    <div class="pricing-empty" id="pricingEmptyMsg" hidden>没有匹配的模型</div>
+  </div>
+
+  <div class="pricing-disclaimer">
+    <span>注：估算按基础输入 / 缓存读取 / 输出参考单价计算，不含显式缓存写入或存储附加费及 &gt;200K 超长上下文阶梯加价。</span>
+    <label class="pricing-autosync-opt" title="默认关闭以保持纯离线体验；开启后首次打开页面将自动拉取公开汇率与参考单价">
+      <input type="checkbox" id="pricingAutoSyncToggle" class="custom-checkbox" />
+      <span>启动时自动联网同步参考价</span>
+    </label>
+  </div>
+
+  <div class="pricing-footer">
+    <div class="pricing-footer-summary tabular-nums" id="pricingFooterSummary"></div>
+    <div class="pricing-footer-actions">
+      <button type="button" class="btn btn-subtle" id="pricingResetBtn" title="清除自定义单价与在线缓存，恢复内置默认参考单价与汇率">恢复默认</button>
+      <button type="button" class="btn btn-accent" id="pricingDoneBtn">完成</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-box" id="toastBox" aria-live="polite"></div>

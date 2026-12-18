@@ -180,6 +180,7 @@
     pricing: {
       currency: 'USD',
       rate: DEFAULT_USD_CNY_RATE,
+      autoSync: false,
       overrides: {},
       live: null
     },
@@ -267,7 +268,8 @@
       'drawerSpeedCount', 'drawerSpeedChart',
       'syncGuideBackdrop', 'syncGuideModal', 'syncGuideCloseBtn', 'syncGuideCancelBtn', 'syncGuideImportBtn',
       'pricingBackdrop', 'pricingModal', 'pricingModalSub', 'pricingCloseBtn', 'pricingCurrencyGroup', 'pricingRateInput',
-      'pricingSearchInput', 'pricingSyncBtn', 'pricingTableBody', 'pricingEmptyMsg', 'pricingFooterSummary', 'pricingDoneBtn',
+      'pricingSearchInput', 'pricingSyncBtn', 'pricingAutoSyncToggle', 'pricingTableBody', 'pricingEmptyMsg',
+      'pricingFooterSummary', 'pricingResetBtn', 'pricingDoneBtn',
       'quickNavDock', 'quickNavIndicator', 'quickNavTopBtn',
       'toastBox'
     ];

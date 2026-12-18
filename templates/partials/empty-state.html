@@ -1,0 +1,24 @@
+<section class="empty-state card" id="emptyState" hidden>
+  <div class="empty-icon" aria-hidden="true">
+    <svg viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor">
+      <rect x="8" y="10" width="48" height="44" rx="12" stroke-width="2.5" stroke-dasharray="4 3" />
+      <path d="M22 38l7-8 6 6 7-10" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  </div>
+  <h2 class="empty-title">暂未检测到 Token 数据</h2>
+  <p class="empty-desc">
+    未找到 <code>data/data.js</code>，或当前尚未生成统计数据。<br />
+    请在项目根目录运行 <code>python collect.py</code>（或双击 <code>refresh.bat</code>）后刷新页面，也可以直接导入已导出的 <code>data.json</code> 文件。
+  </p>
+  <div class="empty-upload-box" id="emptyDropZone">
+    <label class="btn btn-accent" for="emptyJsonFileInput">
+      <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5" />
+        <path d="M3 13.5v1.8A1.7 1.7 0 0 0 4.7 17h10.6a1.7 1.7 0 0 0 1.7-1.7v-1.8" />
+      </svg>
+      <span>选择 data.json 导入</span>
+    </label>
+    <input type="file" id="emptyJsonFileInput" accept=".json,application/json" hidden />
+    <span class="empty-upload-hint">支持点击选择或将 data.json 拖拽到此处</span>
+  </div>
+</section>

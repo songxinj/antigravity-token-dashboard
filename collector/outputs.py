@@ -46,6 +46,7 @@ from datetime import datetime
 
 
 _SNAPSHOT_FILES = ("data.json", "data.js", DB_FILENAME)
+_SQLITE_ONLY_SNAPSHOT_FILES = (DB_FILENAME,)
 _PENDING_SNAPSHOT = ".collect-publish"
 _SCRATCH_PREFIX = ".collect-"
 
@@ -108,18 +109,36 @@ def _link_or_copy(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
-def _rollback_snapshot(out_dir: Path, scratch_dir: Path) -> None:
+def _rollback_snapshot(
+    out_dir: Path,
+    scratch_dir: Path,
+    snapshot_files: tuple[str, ...] = _SNAPSHOT_FILES,
+) -> None:
     pending = out_dir / _PENDING_SNAPSHOT
-    for name in reversed(_SNAPSHOT_FILES):
+    for name in reversed(snapshot_files):
         incoming = pending / "incoming" / name
+        previous = pending / "previous" / name
         if incoming.exists():
             continue
-        previous = pending / "previous" / name
         target = out_dir / name
         if previous.exists():
             restore = scratch_dir / name
             _link_or_copy(previous, restore)
             _replace_with_retry(restore, target)
+        elif (pending / ".manifest").is_file():
+            try:
+                manifest = {
+                    line.strip()
+                    for line in (pending / ".manifest").read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                }
+            except OSError:
+                manifest = set(snapshot_files)
+            if name in manifest:
+                try:
+                    _replace_with_retry(target, incoming)
+                except FileNotFoundError:
+                    pass
         else:
             try:
                 _replace_with_retry(target, incoming)
@@ -136,13 +155,19 @@ def recover_interrupted_snapshot(out_dir: Path) -> None:
     _cleanup_stale_scratch_dirs(out_dir)
 
 
-def publish_snapshot(out_dir: Path, incoming: Path) -> None:
+def publish_snapshot(
+    out_dir: Path,
+    incoming: Path,
+    *,
+    snapshot_files: tuple[str, ...] = _SNAPSHOT_FILES,
+) -> None:
     """Publish prepared files with rollback on failure. Caller holds the collection lock."""
     snapshot = incoming.parent
     scratch_dir = snapshot.parent
     previous = snapshot / "previous"
     previous.mkdir()
-    for name in _SNAPSHOT_FILES:
+    (snapshot / ".manifest").write_text("\n".join(snapshot_files) + "\n", encoding="utf-8")
+    for name in snapshot_files:
         try:
             _link_or_copy(out_dir / name, previous / name)
         except FileNotFoundError:
@@ -152,11 +177,11 @@ def publish_snapshot(out_dir: Path, incoming: Path) -> None:
     pending = out_dir / _PENDING_SNAPSHOT
     _replace_with_retry(snapshot, pending)
     try:
-        for name in _SNAPSHOT_FILES:
+        for name in snapshot_files:
             _replace_with_retry(pending / "incoming" / name, out_dir / name)
         _replace_with_retry(pending, scratch_dir / "retired")
     except BaseException:
-        _rollback_snapshot(out_dir, scratch_dir)
+        _rollback_snapshot(out_dir, scratch_dir, snapshot_files)
         raise
 
 
@@ -540,13 +565,17 @@ def print_summary(stats: dict[str, Any], js_path: Path, json_path: Path) -> None
             )
 
     db_path_str = stats.get("db_path")
+    has_offline = bool(stats.get("write_offline", True))
     if stats.get("unchanged"):
-        if db_path_str:
+        if not has_offline and db_path_str:
+            print(f"数据无变化，保留现有: {db_path_str}")
+        elif db_path_str:
             print(f"数据无变化，保留现有: {js_path} / {json_path} / {db_path_str}")
         else:
             print(f"数据无变化，保留现有: {js_path} / {json_path}")
     else:
-        print(f"已写出: {js_path}")
-        print(f"已写出: {json_path}")
+        if has_offline:
+            print(f"已写出: {js_path}")
+            print(f"已写出: {json_path}")
         if db_path_str:
             print(f"已写出: {db_path_str}")

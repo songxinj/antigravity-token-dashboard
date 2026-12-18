@@ -287,6 +287,7 @@
     if (scope !== 'all' && scope !== '30d' && scope !== '7d' && scope !== 'follow') return;
     if (state.heatmapScope === scope) return;
     state.heatmapScope = scope;
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     if (!state.raw) return;
     if (state.dataMode === 'server') {
       if (typeof App.refreshServerHeatmap === 'function') {
@@ -313,6 +314,7 @@
     var next = metric === 'requests' ? 'requests' : 'tokens';
     if (state.heatmapMetric === next) return;
     state.heatmapMetric = next;
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     if (state.agg) renderHeatmapCard(state.agg);
   }
 

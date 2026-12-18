@@ -13,6 +13,12 @@ An offline-first local analytics dashboard for **Antigravity** (IDE & CLI) conve
 - **Read-Only & Privacy-First**: Reads local Antigravity data strictly in read-only mode, binds the local HTTP server exclusively to `127.0.0.1`, and never uploads personal conversations or usage telemetry.
 - **Dual Mode (Local SQLite Server + Offline `file://`)**: Served locally with on-demand SQLite3 aggregation and true SQL pagination, while remaining 100% usable offline by opening `index.html` directly.
 
+## Screenshots
+
+> Rendered from **synthetic demo data** with no personal conversations or real workspace paths.
+
+![Antigravity Token Dashboard light theme full preview](docs/screenshots/dashboard-light.png)
+
 ## Requirements
 
 - **Runtime**: Python `3.9+` (standard library only) + any modern browser (Chrome / Edge / Firefox / Safari)
@@ -33,16 +39,17 @@ The launcher verifies `http://127.0.0.1:8765/api/health` (`ok === true` and `app
 
 ### Option 2: Manual CLI / Server / Offline Mode
 
-1. **Incremental sync (with unchanged fast-path) or full rebuild**:
+1. **Incremental sync (with unchanged fast-path & SQLite-only mode) or full rebuild**:
    ```bash
    python collect.py
+   python collect.py --no-offline
    python collect.py --full
    python collect.py --root "/path/to/.gemini/antigravity" --out "./data"
    ```
 2. **Start the local HTTP server (default port `8765`)**:
    ```bash
    python server.py --port 8765
-   python server.py --port 8765 --no-browser
+   python server.py --port 8765 --no-browser --no-offline
    ```
 3. **Pure offline mode**: After running `collect.py`, open `index.html` directly via `file://` (auto-loads `data/data.js`), or import `data/data.json` from the header.
 
@@ -54,32 +61,32 @@ The launcher verifies `http://127.0.0.1:8765/api/health` (`ok === true` and `app
   - Reads `transcript.jsonl` and Swarm `members.json` strictly read-only.
 - **Network Boundary**:
   - The server listens on `127.0.0.1` only. All analytics run locally; **no conversation history, paths, or token records ever leave your machine**.
-  - Outbound HTTP requests occur only for optional live FX / public reference pricing sync (`server_pricing.py`), fetching public exchange rates and OpenRouter's public model list with zero local data or credentials attached. Built-in reference rates are used automatically when offline.
+  - Outbound HTTP requests occur only when explicitly triggered (or when opt-in auto-sync is enabled) via `server_core/pricing.py`, fetching public exchange rates and OpenRouter's public model list with zero local data or credentials attached. Offline-first by default with zero automatic outbound requests.
 - **Sharing Reminder**: `data/` and `*.sqlite` are excluded via `.gitignore`. Never include your local `data/` directory when sharing or committing.
 
 ## Key Features
 
 - **Accurate Native DB Extraction**: Single-pass `os.scandir()` across `antigravity`, `antigravity-ide`, and `antigravity-cli`, decoding `gen_metadata` Protobuf billing structures (`input`, `cache_read`, `output`, `ctx_limit`), covering regular turns (`step_type=15`), context compactions (`step_type=23`), browser subagents (`step_type=85`), and rewind-safe `transcript.jsonl` fallback.
 - **True Subagent Rollup & Human Quote Isolation**: Rolls up true subagents (`agent` non-empty or `user_msgs == 0`) under their root conversation while keeping human `@[Quote]` conversations isolated in their own workspace.
-- **Reference Cost & Custom Pricing**: Built-in reference rates grouped by model family, USD/CNY switching, cache savings breakdown, local overrides persisted to `localStorage`, and optional live rate sync.
-- **Rich Interactive Visualizations**:
+- **Reference Cost & Custom Pricing**: Shared single-source-of-truth pricing catalog across frontend & backend, USD/CNY switching, cache savings breakdown, local disk persistence (`data/settings.json` with `localStorage` fallback), per-model & one-click default reset, and opt-in live rate sync.
+- **Rich Interactive Visualizations & Productivity**:
   - Dual-line compact + exact numeric formatting across KPIs and tooltips;
   - Period-over-period (PoP) delta badges with intraday elapsed-time alignment;
-  - Presets (`Today`, rolling `24h`, `Yesterday`, `3d`, `7d`, `30d`, `90d`, `All`, custom range), multi-select model/workspace filters, stacked vs. cumulative trends, activity heatmaps, and throughput speed distributions;
+  - Presets (`Today`, rolling `24h`, `Yesterday`, `3d`, `7d`, `30d`, `90d`, `All`, custom range), multi-select model/workspace filters, URL query state persistence (refresh-safe filters & drawer), and keyboard shortcuts (`/` search, `r` sync, `[` / `]` preset cycling);
   - Multi-tab breakdown (**Conversations | Models | Tool Calls**), lazy-loaded detail drawer with context occupancy & compaction tracking, and formula-injection-safe UTF-8 BOM CSV export.
-- **Local Server Engineering**: `gzip` compression, strong `ETag`/`304`, bounded API LRU cache, Windows `SO_EXCLUSIVEADDRUSE` port exclusivity, local `Host`/`Origin`/`Sec-Fetch-Site` enforcement, and atomic hot-reload of `collector/*.py`.
+- **Local Server Engineering**: Zero-build in-memory CSS/JS bundling (`/assets/bundle.css`, `/assets/bundle.js`, debug via `/?raw=1`), `gzip` compression, strong `ETag`/`304`, bounded API LRU cache, `CSP` / `X-Frame-Options: DENY` / `Referrer-Policy: no-referrer`, Windows `SO_EXCLUSIVEADDRUSE`, local `Host`/`Origin`/`Sec-Fetch-Site` enforcement, and atomic hot-reload of `collector/*.py`.
 
 ## Running Tests
 
 All tests run with zero external dependencies (verified automatically on Ubuntu and Windows via GitHub Actions):
 
 ```bash
-# Python syntax check & unit tests (77 tests)
-python -m py_compile collect.py server.py server_api.py server_cache.py server_pricing.py server_reload.py server_support.py collector/*.py tests/*.py
+# Python syntax check & unit tests
+python -m py_compile collect.py server.py server_core/*.py collector/*.py tests/*.py
 python -m unittest discover -s tests -v
 
-# Frontend syntax check & unit/UI tests (33 tests, requires Node.js 18+)
-node --check assets/*.js assets/app/*.js
+# Frontend syntax check & unit/UI tests (requires Node.js 18+)
+for f in assets/*.js assets/charts/*.js assets/app/*.js; do node --check "$f" || exit 1; done
 node --test tests/test_frontend.mjs tests/test_frontend_ui.mjs
 ```
 
@@ -93,20 +100,18 @@ antigravity-token-dashboard/
 ├── LICENSE                         # MIT License
 ├── README.md                       # Chinese documentation
 ├── README_EN.md                    # English documentation
+├── docs/screenshots/               # Synthetic demo screenshots for README previews
 ├── refresh.bat                     # Windows one-click sync/launch script
 ├── refresh.sh                      # macOS / Linux one-click sync/launch script
 ├── collect.py                      # Collector CLI entrypoint & compatibility facade
 ├── collector/                      # Modular read-only collector & SQLite query engine
-├── server.py                       # Local HTTP/1.1 server entrypoint
-├── server_api.py                   # SQLite query dispatch & /api/sync response packaging
-├── server_cache.py                 # Static file cache, DB version cache & bounded API LRU
-├── server_pricing.py               # Optional public FX & LLM API reference pricing sync
-├── server_reload.py                # RW-locked atomic hot-reload for collector/*.py
-├── server_support.py               # HTTP negotiation, ETag & static asset whitelist
-├── index.html                      # Main dashboard page (online & offline file://)
+├── server.py                       # Local HTTP/1.1 CLI entrypoint (thin facade over server_core/)
+├── server_core/                    # Modular server internals (http_base/handler/runtime/api/bundle/html_assembler/cache/pricing/reload/settings/support)
+├── templates/                      # Modular HTML source (`shell.html` + `partials/*.html`, assembled live online or via `python -m server_core.html_assembler`)
+├── index.html                      # Offline-ready assembled dashboard page (`file://` compatible)
 ├── assets/
 │   ├── style.css & styles/         # Modular light/dark theme stylesheets
-│   ├── charts.js & charts-*.js     # Zero-dependency SVG charting engine
+│   ├── charts.js & charts/         # Zero-dependency SVG charting engine & components
 │   └── app.js & app/               # Modular frontend state, filters, renderers & sync
 ├── tests/
 │   ├── test_collect.py             # Collector, Protobuf, step 23/85 & cache unit tests

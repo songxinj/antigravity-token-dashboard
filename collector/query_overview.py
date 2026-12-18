@@ -127,6 +127,7 @@ def _query_scoped_heatmap(
         end_ts=hm_bounds.end_ts,
         models=params.models,
         workspaces=params.workspaces,
+        exclude_workspaces=params.exclude_workspaces,
     )
     hm_heat = [[0] * 24 for _ in range(7)]
     hm_reqs = [[0] * 24 for _ in range(7)]
@@ -207,6 +208,7 @@ def query_overview(db_path: Path, params: QueryParams) -> dict[str, Any]:
             end_ts=bounds.end_ts,
             models=params.models,
             workspaces=params.workspaces,
+            exclude_workspaces=params.exclude_workspaces,
         )
 
         tz = params.tz_offset
@@ -442,7 +444,14 @@ def query_overview(db_path: Path, params: QueryParams) -> dict[str, Any]:
         workspaces.sort(key=lambda w: (-w["total"], w["name"].lower()))
 
         hm_scope = params.heatmap_scope
-        if hm_scope != "follow" and hm_scope != params.preset:
+        can_reuse_main_heat = hm_scope == "follow"
+        if not can_reuse_main_heat and hm_scope == params.preset:
+            scoped_bounds = _resolve_time_bounds(replace(params, preset=hm_scope, start=None, end=None))
+            can_reuse_main_heat = (
+                scoped_bounds.start_ts == bounds.start_ts and scoped_bounds.end_ts == bounds.end_ts
+            )
+
+        if not can_reuse_main_heat:
             hm_heat, hm_reqs, hm_active_days, hm_min_day, hm_max_day = _query_scoped_heatmap(
                 conn, params, min_ts, max_ts, tz, tz_info
             )

@@ -1,0 +1,228 @@
+"""HTTP/1.1 transport, security guards, and cached/gzip response primitives."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+import traceback
+import urllib.parse
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from typing import Any
+
+from server_core import api as sapi
+from server_core import support as sup
+
+MAX_BODY_BYTES = 64 * 1024
+REQUEST_TIMEOUT_SEC = 10
+DEFAULT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self' data:; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class SecureHttpHandler(BaseHTTPRequestHandler):
+    """Base HTTP/1.1 handler owning connection hygiene, security headers, and response I/O."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = REQUEST_TIMEOUT_SEC
+    max_body_bytes = MAX_BODY_BYTES
+    default_csp = DEFAULT_CSP
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._sent_header_keys: set[str] = set()
+        super().__init__(*args, **kwargs)
+
+    def _sleep_fn(self) -> Callable[[float], None]:
+        return time.sleep
+
+    def handle_one_request(self) -> None:
+        """Quietly close idle keep-alive / speculative pre-connect sockets on timeout."""
+        peek = getattr(self.rfile, "peek", None)
+        if callable(peek):
+            try:
+                if not peek(1):
+                    self.close_connection = True
+                    return
+            except (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
+                self.close_connection = True
+                return
+        super().handle_one_request()
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self._sent_header_keys = set()
+        super().send_response(code, message)
+
+    def send_header(self, keyword: str, value: str) -> None:
+        self._sent_header_keys.add(keyword.lower())
+        super().send_header(keyword, value)
+
+    def end_headers(self) -> None:
+        defaults = (
+            ("cache-control", "Cache-Control", "no-store"),
+            ("cross-origin-resource-policy", "Cross-Origin-Resource-Policy", "same-origin"),
+            ("x-content-type-options", "X-Content-Type-Options", "nosniff"),
+            ("x-frame-options", "X-Frame-Options", "DENY"),
+            ("referrer-policy", "Referrer-Policy", "no-referrer"),
+            ("content-security-policy", "Content-Security-Policy", self.default_csp),
+        )
+        if self.close_connection and "connection" not in self._sent_header_keys:
+            super().send_header("Connection", "close")
+        for key_l, header_name, value in defaults:
+            if key_l not in self._sent_header_keys:
+                super().send_header(header_name, value)
+        self._sent_header_keys = set()
+        super().end_headers()
+
+    def _actual_port(self) -> int:
+        return int(self.server.server_address[1])
+
+    def _request_path(self) -> str:
+        return urllib.parse.urlsplit(self.path).path
+
+    def _validate_host(self, *, head_only: bool = False) -> bool:
+        """Allow only loopback Host headers to prevent DNS rebinding."""
+        if not sapi.is_allowed_loopback_host(self.headers.get("Host"), self._actual_port()):
+            self.close_connection = True
+            self._send_json(
+                403,
+                {"ok": False, "error": "禁止非法 Host 访问"},
+                extra_headers={"Connection": "close"},
+                head_only=head_only,
+            )
+            return False
+        return True
+
+    def _is_cross_site(self) -> bool:
+        return sapi.is_cross_site_request(self.headers.get("Sec-Fetch-Site"))
+
+    def _validate_sync_origin(self) -> bool:
+        if self._is_cross_site():
+            self.close_connection = True
+            self._send_json(403, {"ok": False, "error": "禁止跨站同步请求"}, extra_headers={"Connection": "close"})
+            return False
+        if not sapi.is_allowed_sync_origin(self.headers.get("Origin"), self._actual_port()):
+            self.close_connection = True
+            self._send_json(403, {"ok": False, "error": "禁止非法 Origin 同步请求"}, extra_headers={"Connection": "close"})
+            return False
+        return True
+
+    def _read_body(self) -> tuple[bool, bytes]:
+        """Safely read a small request body up to `max_body_bytes`; reject truncated bodies with 400."""
+        status, err_msg, data = sapi.read_bounded_request_body(
+            self.headers, self.rfile, max_body_bytes=self.max_body_bytes
+        )
+        if status == 200:
+            return True, data
+        self.close_connection = True
+        if status == 408:
+            self.log_error("Request timed out while reading body: %s", err_msg.removeprefix("TIMEOUT:"))
+            self._send_json(408, {"ok": False, "error": "读取请求超时"}, extra_headers={"Connection": "close"})
+        elif status > 0:
+            self._send_json(status, {"ok": False, "error": err_msg}, extra_headers={"Connection": "close"})
+        return False, b""
+
+    def _send_empty(self, status: int, extra_headers: dict[str, str] | None = None) -> None:
+        try:
+            self.send_response(status)
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            self.end_headers()
+        except TimeoutError as exc:
+            self.log_error("Request timed out while writing response: %r", exc)
+            self.close_connection = True
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
+            self.close_connection = True
+
+    def _send_bytes(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        extra_headers: dict[str, str] | None = None,
+        head_only: bool = False,
+    ) -> None:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+            self.end_headers()
+            if not head_only and body:
+                self.wfile.write(body)
+        except TimeoutError as exc:
+            self.log_error("Request timed out while writing response: %r", exc)
+            self.close_connection = True
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
+            self.close_connection = True
+
+    def _send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str] | None = None,
+        head_only: bool = False,
+    ) -> None:
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self._send_bytes(
+            status, body, "application/json; charset=utf-8", extra_headers=extra_headers, head_only=head_only
+        )
+
+    def _send_cached_blob(self, cached: sup.CachedFile, content_type: str, *, head_only: bool = False) -> None:
+        hdrs = {"Cache-Control": "no-cache", "ETag": cached.etag, "Vary": "Accept-Encoding"}
+        if sup.etag_matches(self.headers.get("If-None-Match"), cached.etag):
+            self._send_empty(304, extra_headers=hdrs)
+            return
+        if cached.gz is not None and sup.accepts_gzip(self.headers.get("Accept-Encoding")):
+            hdrs["Content-Encoding"] = "gzip"
+            body = cached.gz
+        else:
+            body = cached.raw
+        self._send_bytes(200, body, content_type, extra_headers=hdrs, head_only=head_only)
+
+    def _send_cached_file(self, target: Path, content_type: str, *, head_only: bool = False) -> None:
+        cached = sup.get_cached_file(target, content_type, sleep_fn=self._sleep_fn())
+        self._send_cached_blob(cached, content_type, head_only=head_only)
+
+    def _send_cached_api_entry(self, entry: sup.CachedApiResponse, *, head_only: bool = False) -> None:
+        hdrs = {"Cache-Control": "no-cache", "ETag": entry.etag, "Vary": "Accept-Encoding"}
+        for k, v in entry.extra_headers:
+            hdrs[k] = v
+        if sup.etag_matches(self.headers.get("If-None-Match"), entry.etag):
+            self._send_empty(
+                304, extra_headers={"Cache-Control": "no-cache", "ETag": entry.etag, "Vary": "Accept-Encoding"}
+            )
+            return
+        if entry.gz is not None and sup.accepts_gzip(self.headers.get("Accept-Encoding")):
+            hdrs["Content-Encoding"] = "gzip"
+            body = entry.gz
+        else:
+            body = entry.raw
+        self._send_bytes(200, body, entry.content_type, extra_headers=hdrs, head_only=head_only)
+
+    def _log_exception(self, context: str) -> None:
+        self.log_message("%s:\n%s", context, traceback.format_exc().rstrip())
+
+    def log_message(self, format: str, *args: Any) -> None:
+        if sys.stderr is None:
+            return
+        try:
+            msg = format % args
+        except Exception:
+            msg = str(format)
+        try:
+            print(f"[server] {self.address_string()} - {msg}", file=sys.stderr)
+        except Exception:
+            pass

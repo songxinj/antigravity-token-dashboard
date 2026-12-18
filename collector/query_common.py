@@ -97,6 +97,7 @@ class QueryParams:
     now_ts: int = 0
     models: frozenset[int] | None = None  # None = all models; empty set = none
     workspaces: frozenset[str] | None = None  # None = all workspaces; empty set = none
+    exclude_workspaces: frozenset[str] | None = None  # None = no exclusions; complements workspaces to keep URLs compact
     search: str = ""
     sort: str = "total"
     direction: str = "desc"
@@ -220,6 +221,18 @@ def _parse_workspaces_param(qs: dict[str, list[str]]) -> frozenset[str] | None:
     return None
 
 
+def _parse_exclude_workspaces_param(qs: dict[str, list[str]]) -> frozenset[str] | None:
+    if "exclude_workspace" not in qs:
+        return None
+    ws_vals = [str(v) for v in qs.get("exclude_workspace", []) if str(v) != ""]
+    if len(ws_vals) > MAX_FILTER_LIST_SIZE:
+        raise QueryParamError(f"exclude_workspace 参数项数不能超过 {MAX_FILTER_LIST_SIZE}")
+    for wv in ws_vals:
+        if len(wv) > MAX_WORKSPACE_NAME_LEN:
+            raise QueryParamError("exclude_workspace 名称过长")
+    return frozenset(ws_vals) if ws_vals else None
+
+
 def parse_query_params(
     qs: dict[str, list[str]] | None,
     *,
@@ -304,6 +317,7 @@ def parse_query_params(
         now_ts=now_ts,
         models=_parse_models_param(params),
         workspaces=_parse_workspaces_param(params),
+        exclude_workspaces=_parse_exclude_workspaces_param(params),
         search=search,
         sort=sort_key,
         direction=direction,
@@ -352,10 +366,13 @@ def normalize_http_query_params(
     tz_key = f"tz:{eff_params.tz}" if eff_params.tz else f"off:{eff_params.tz_offset}"
     models_key = None if eff_params.models is None else sorted(eff_params.models)
     ws_key = None if eff_params.workspaces is None else sorted(eff_params.workspaces)
+    xws_key = None if eff_params.exclude_workspaces is None else sorted(eff_params.exclude_workspaces)
 
     key_obj: dict[str, Any]
     if route_kind == "overview":
         key_obj = {"p": eff_params.preset, "s": bounds.start_ts, "e": bounds.end_ts, "tz": tz_key, "m": models_key, "w": ws_key}
+        if xws_key is not None:
+            key_obj["xw"] = xws_key
         if eff_params.heatmap_scope != "follow":
             key_obj["hs"] = eff_params.heatmap_scope
         if is_overview_today_dep:
@@ -366,13 +383,19 @@ def normalize_http_query_params(
             "q": eff_params.search, "sort": eff_params.sort, "dir": eff_params.direction,
             "pg": eff_params.page, "ps": eff_params.page_size,
         }
+        if xws_key is not None:
+            key_obj["xw"] = xws_key
     elif route_kind == "detail":
         key_obj = {"s": bounds.start_ts, "e": bounds.end_ts, "tz": tz_key, "m": models_key, "w": ws_key, "r": eff_params.rollup}
+        if xws_key is not None:
+            key_obj["xw"] = xws_key
     else:  # export_csv
         key_obj = {
             "s": bounds.start_ts, "e": bounds.end_ts, "tz": tz_key, "m": models_key, "w": ws_key,
             "q": eff_params.search, "sort": eff_params.sort, "dir": eff_params.direction,
         }
+        if xws_key is not None:
+            key_obj["xw"] = xws_key
 
     canon_key = json.dumps(key_obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     return eff_params, canon_key
@@ -430,6 +453,7 @@ def _build_record_where(
     end_ts: int | None,
     models: frozenset[int] | None,
     workspaces: frozenset[str] | None,
+    exclude_workspaces: frozenset[str] | None = None,
     alias: str = "",
 ) -> tuple[str, list[Any], bool]:
     """Build parameterized WHERE clause; third return value True indicates empty-filter short-circuit."""
@@ -454,5 +478,9 @@ def _build_record_where(
         ordered_w = sorted(workspaces)
         clauses.append(f"{pfx}workspace IN ({','.join('?' for _ in ordered_w)})")
         bind.extend(ordered_w)
+    elif exclude_workspaces:
+        ordered_xw = sorted(exclude_workspaces)
+        clauses.append(f"{pfx}workspace NOT IN ({','.join('?' for _ in ordered_xw)})")
+        bind.extend(ordered_xw)
 
     return (" AND ".join(clauses) if clauses else "1 = 1"), bind, False

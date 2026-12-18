@@ -21,9 +21,12 @@
   var channels = {
     meta: null,
     overview: null,
+    heatmap: null,
     conversations: null,
     drawer: null
   };
+  var MIN_QUERY_EPOCH = 0;
+  var MAX_QUERY_EPOCH = 4102444800;
 
   function mapSortKeyToApi(sortKey) {
     return SORT_KEY_TO_API[sortKey] || 'total';
@@ -128,8 +131,15 @@
       }
       var startEpoch = s ? App.parseLocalDayStartEpoch(s) : NaN;
       var endEpoch = e ? App.parseLocalNextDayStartEpoch(e) : NaN;
+      if (isFinite(startEpoch)) {
+        startEpoch = Math.max(MIN_QUERY_EPOCH, Math.min(MAX_QUERY_EPOCH, startEpoch));
+      }
+      if (isFinite(endEpoch)) {
+        endEpoch = Math.max(MIN_QUERY_EPOCH, Math.min(MAX_QUERY_EPOCH, endEpoch));
+      }
       if (isFinite(startEpoch) && isFinite(endEpoch) && endEpoch <= startEpoch) {
-        endEpoch = startEpoch + 86400;
+        endEpoch = Math.min(MAX_QUERY_EPOCH, startEpoch + 86400);
+        if (endEpoch <= startEpoch) startEpoch = Math.max(MIN_QUERY_EPOCH, endEpoch - 86400);
       }
       if (isFinite(startEpoch)) pairs.push(['start', startEpoch]);
       if (isFinite(endEpoch)) pairs.push(['end', endEpoch]);
@@ -158,19 +168,32 @@
       }
     }
 
-    // Workspace filter: omit when all selected; send workspaces_none=1 when empty; repeated sorted workspace=... otherwise
+    // Workspace filter: omit when all selected; send workspaces_none=1 when empty;
+    // when >4 workspaces exist and more than half are selected, send exclude_workspace=... to keep query URLs short.
     var totalWs = Array.isArray(state.workspaces) ? state.workspaces.length : 0;
     var selWs = o.selectedWorkspaces !== undefined ? o.selectedWorkspaces : state.selectedWorkspaces;
     if (totalWs > 0 && selWs) {
       if (selWs.size === 0) {
         pairs.push(['workspaces_none', '1']);
       } else if (selWs.size < totalWs) {
-        var wArr = Array.from(selWs).map(String).sort();
-        if (wArr.length === 0) {
-          pairs.push(['workspaces_none', '1']);
+        if (totalWs > 4 && selWs.size > totalWs / 2) {
+          var exclArr = [];
+          for (var xi = 0; xi < totalWs; xi++) {
+            var wsName = String(state.workspaces[xi].name);
+            if (!selWs.has(wsName)) exclArr.push(wsName);
+          }
+          exclArr.sort();
+          for (var xj = 0; xj < exclArr.length; xj++) {
+            pairs.push(['exclude_workspace', exclArr[xj]]);
+          }
         } else {
-          for (var wi = 0; wi < wArr.length; wi++) {
-            pairs.push(['workspace', wArr[wi]]);
+          var wArr = Array.from(selWs).map(String).sort();
+          if (wArr.length === 0) {
+            pairs.push(['workspaces_none', '1']);
+          } else {
+            for (var wi = 0; wi < wArr.length; wi++) {
+              pairs.push(['workspace', wArr[wi]]);
+            }
           }
         }
       }
@@ -373,6 +396,10 @@
     return apiFetchJson('overview', buildOverviewUrl(opts), App.DATA_TIMEOUT_MS);
   }
 
+  function fetchHeatmap(opts) {
+    return apiFetchJson('heatmap', buildOverviewUrl(opts), App.DATA_TIMEOUT_MS);
+  }
+
   function fetchConversations(opts) {
     return apiFetchJson('conversations', buildConversationsUrl(opts), App.DATA_TIMEOUT_MS);
   }
@@ -396,6 +423,7 @@
     buildExportConversationsCsvUrl: buildExportConversationsCsvUrl,
     fetchMeta: fetchMeta,
     fetchOverview: fetchOverview,
+    fetchHeatmap: fetchHeatmap,
     fetchConversations: fetchConversations,
     fetchConversationDetail: fetchConversationDetail
   };

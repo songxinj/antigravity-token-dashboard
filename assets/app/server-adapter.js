@@ -148,7 +148,12 @@
     if (preserveFilter) {
       App.applyPreservedFilter(preserveFilter);
     } else {
+      // 先关闭旧抽屉，再应用 URL 初始状态，防止 ?conv=<id> 深链抽屉被误关闭
+      if (state.drawer && typeof App.closeDrawer === 'function') {
+        App.closeDrawer();
+      }
       App.resetFiltersToDefault(false);
+      if (typeof App.applyInitialUrlState === 'function') App.applyInitialUrlState();
     }
 
     // 仅在抽屉当前仍处于打开状态时更新抽屉目标，绝不复活用户已关闭的抽屉
@@ -165,8 +170,6 @@
         loading: true,
         error: ''
       };
-    } else if (state.drawer && !preserveFilter && typeof App.closeDrawer === 'function') {
-      App.closeDrawer();
     }
 
     App.populateFilterOptions();
@@ -179,6 +182,7 @@
     App.syncQuickNavVisibility();
 
     refreshServerDashboard();
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     App.updateQuickNavScrollSpy();
     return true;
   }
@@ -191,6 +195,8 @@
     var nowTs = Math.floor(nowClock.getTime() / 1000);
     var sharedOpts = Object.assign({ nowTs: nowTs }, opts || {});
 
+    // 取消任何在途的独立热力图请求，防止旧热力图响应覆写新筛选结果
+    App.ApiClient.abortChannel('heatmap');
     var overviewP = App.ApiClient.fetchOverview(sharedOpts).then(function (ov) {
       if (state.dataMode !== 'server') return;
       if (checkServerDataVersion(ov)) return;
@@ -243,7 +249,10 @@
   function refreshServerHeatmap() {
     if (state.dataMode !== 'server' || !state.raw || !App.ApiClient) return Promise.resolve();
     var nowTs = Math.floor(Date.now() / 1000);
-    return App.ApiClient.fetchOverview({ nowTs: nowTs, heatmapScope: state.heatmapScope }).then(function (ov) {
+    var fetcher = typeof App.ApiClient.fetchHeatmap === 'function'
+      ? App.ApiClient.fetchHeatmap
+      : App.ApiClient.fetchOverview;
+    return fetcher({ nowTs: nowTs, heatmapScope: state.heatmapScope }).then(function (ov) {
       if (state.dataMode !== 'server') return;
       if (checkServerDataVersion(ov)) return;
       var adapted = App.adaptServerOverviewToAgg(ov);
@@ -254,11 +263,9 @@
           state.agg.derived.heatInsights = adapted.derived ? adapted.derived.heatInsights : null;
           state.agg.derived.heatInsightsReqs = null;
         }
-      } else {
-        state.agg = adapted;
-      }
-      if (typeof App.renderHeatmapCard === 'function') {
-        App.renderHeatmapCard(state.agg);
+        if (typeof App.renderHeatmapCard === 'function') {
+          App.renderHeatmapCard(state.agg);
+        }
       }
     }, function (err) {
       if (App.isAbortError && App.isAbortError(err)) return;

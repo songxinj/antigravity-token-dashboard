@@ -1,0 +1,76 @@
+<!-- 工具用量分析（条件汇总） -->
+<section class="tools-section card" id="toolsSection" aria-label="工具用量分析">
+  <div class="section-head tools-section-head">
+    <div class="section-title-wrap">
+      <h2 class="section-title">工具用量分析</h2>
+      <div class="info-wrap" id="toolsInfoWrap">
+        <button type="button" class="info-btn" id="toolsInfoBtn" aria-label="查看工具用量口径说明" aria-expanded="false" aria-controls="toolsInfoPopover">i</button>
+        <div class="info-popover glass-popover" id="toolsInfoPopover" role="tooltip" hidden>
+          统计时间、模型与工作区筛选范围内全部工具调用：调用次数、成功率与执行耗时取自原生步骤元数据；Token 用量按触发该工具的生成轮次均摊归因（浏览器子代理额外叠加独立计费），与主表总量无重复计算。
+        </div>
+      </div>
+      <span class="meta-pill tabular-nums" id="toolsBadge">0 种工具 · 0 次调用</span>
+    </div>
+    <div class="segmented segmented-xs" id="toolsMetricSwitch" role="group" aria-label="工具排序与占比指标">
+      <button type="button" class="seg-btn seg-btn-xs active" data-tools-metric="calls" aria-pressed="true">按次数</button>
+      <button type="button" class="seg-btn seg-btn-xs" data-tools-metric="tokens" aria-pressed="false">按 Token</button>
+      <button type="button" class="seg-btn seg-btn-xs" data-tools-metric="dur" aria-pressed="false">按耗时</button>
+    </div>
+  </div>
+
+  <div class="tools-stats">
+    <div class="speed-stat">
+      <div class="speed-stat-k">工具调用总计</div>
+      <div class="speed-stat-v tabular-nums" id="toolsValCalls">0</div>
+      <div class="speed-stat-sub tabular-nums" id="toolsSubCalls">—</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">整体成功率</div>
+      <div class="speed-stat-v tabular-nums tools-rate-val" id="toolsValSuccess">—</div>
+      <div class="speed-stat-sub tabular-nums" id="toolsSubSuccess">—</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">累计执行耗时</div>
+      <div class="speed-stat-v tabular-nums" id="toolsValDur">—</div>
+      <div class="speed-stat-sub tabular-nums" id="toolsSubDur">—</div>
+    </div>
+    <div class="speed-stat">
+      <div class="speed-stat-k">Token 用量</div>
+      <div class="speed-stat-v tabular-nums" id="toolsValTokens">0</div>
+      <div class="speed-stat-sub tabular-nums" id="toolsSubTokens">按触发轮次均摊归因</div>
+    </div>
+  </div>
+
+  <div class="tools-panel" id="toolsPanel">
+    <div class="tools-mix">
+      <div class="tools-panel-head">
+        <div>
+          <h3 class="chart-title">功能构成</h3>
+          <p class="chart-sub" id="toolsMixSub">按调用次数占比 · 点击分类筛选下方排行</p>
+        </div>
+        <button type="button" class="link-btn chart-action-btn" id="toolsCatClearBtn" hidden>显示全部</button>
+      </div>
+      <div class="tools-cat-grid" id="toolsCatGrid" role="group" aria-label="按功能分类筛选工具排行"></div>
+    </div>
+
+    <div class="tools-board">
+      <div class="tools-panel-head">
+        <div>
+          <h3 class="chart-title" id="toolsBoardTitle">工具排行</h3>
+          <p class="chart-sub" id="toolsBoardSub">点击行查看 Token 构成与执行明细</p>
+        </div>
+        <button type="button" class="link-btn chart-action-btn tools-open-table" id="toolsOpenTableBtn" title="在页面底部「工具汇总」明细表中查看全部字段">
+          <span>完整明细</span>
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4" /></svg>
+        </button>
+      </div>
+      <div class="tools-table" id="toolsBoard"></div>
+      <div class="tools-board-foot" id="toolsBoardFoot" hidden>
+        <button type="button" class="tools-more-btn" id="toolsMoreBtn" aria-expanded="false" aria-controls="toolsBoard">
+          <span id="toolsMoreText">展开全部</span>
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>

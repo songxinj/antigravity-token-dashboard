@@ -12,7 +12,7 @@ Delegates core implementation to the modular `collector/` package:
   - `collector.sources`:      per-conversation extraction orchestrator
   - `collector.cache`:        versioned compact incremental cache & fast-path
   - `collector.db_aggregate`: conversation tree, D1/D2/D3/D7 context & workspace aggregation
-  - `collector.db`:           atomic SQLite3 schema v2 builder (`data/dashboard.sqlite`)
+  - `collector.db`:           atomic SQLite3 schema v3 builder (`data/dashboard.sqlite`)
   - `collector.outputs`:      summary stats & atomic JSON/JS output writers
   - `collector.pipeline`:     payload assembly & locked atomic `run_collect`
   - `collector.query`:        read-only SQLite3 query engine (overview, pagination, drawer, CSV)
@@ -127,6 +127,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Force a full cold scan ignoring existing incremental cache (and refresh cache).",
     )
+    parser.add_argument(
+        "--no-offline",
+        "--sqlite-only",
+        dest="no_offline",
+        action="store_true",
+        help="Skip writing offline data.js / data.json bundles and only update dashboard.sqlite.",
+    )
     return parser.parse_args(argv)
 
 
@@ -134,7 +141,13 @@ def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     args = parse_args(argv)
     try:
-        run_collect(root=args.root, out=args.out, verbose=True, use_cache=not args.full)
+        run_collect(
+            root=args.root,
+            out=args.out,
+            verbose=True,
+            use_cache=not args.full,
+            write_offline=not args.no_offline,
+        )
     except Exception as exc:
         log_stderr(f"[错误] 采集失败: {exc}")
         return 1

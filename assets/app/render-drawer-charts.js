@@ -135,6 +135,7 @@
         if (wasClosedSrv && dom.drawerCloseBtn) dom.drawerCloseBtn.focus();
       });
       syncTableActiveRow();
+      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
       if (typeof App.refreshServerDrawer === 'function') App.refreshServerDrawer();
       return;
     }
@@ -164,6 +165,7 @@
       if (wasClosed && dom.drawerCloseBtn) dom.drawerCloseBtn.focus();
     });
     syncTableActiveRow();
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
   }
 
   function navigateDrawerTo(convIdx, focusTarget) {
@@ -174,6 +176,7 @@
     if (typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
     if (dom.drawerBody) dom.drawerBody.scrollTop = 0;
     syncTableActiveRow();
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     var target = null;
     if (focusTarget === 'sub' && state.drawerLastSubIdx >= 0 && dom.drawerSubList) {
       target = dom.drawerSubList.querySelector('.drawer-sub-row[data-sub-idx="' + safeCssEscape(state.drawerLastSubIdx) + '"]');
@@ -204,6 +207,7 @@
       if (!state.drawer) dom.drawerBackdrop.hidden = true;
     }, 240);
     syncTableActiveRow();
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
 
     var returnEl = state.drawerReturnFocusEl;
     state.drawerReturnFocusEl = null;

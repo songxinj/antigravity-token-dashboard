@@ -471,11 +471,13 @@
     var endTsExcl = Infinity;
     var isSingleDay = false;
     var singleDayDate = '';
+    var isRolling24h = false;
     if (effScope === 'follow') {
       var b = App.getActiveTimeBounds();
       startTs = b.startTs;
       endTsExcl = b.endTsExcl;
-      var expSingle = !b.isRolling24h && state.preset !== 'all' && state.startDate && state.startDate === state.endDate;
+      isRolling24h = Boolean(b.isRolling24h);
+      var expSingle = !isRolling24h && state.preset !== 'all' && state.startDate && state.startDate === state.endDate;
       if (expSingle) {
         isSingleDay = true;
         singleDayDate = state.startDate;
@@ -517,7 +519,7 @@
       if (!maxDay || dk > maxDay) maxDay = dk;
     }
 
-    if (effScope === 'follow' && !isSingleDay && seenDays.size === 1 && !App.getActiveTimeBounds().isRolling24h && state.preset !== 'all') {
+    if (effScope === 'follow' && !isSingleDay && !isRolling24h && seenDays.size === 1 && minDay === maxDay) {
       isSingleDay = true;
       singleDayDate = minDay;
     }

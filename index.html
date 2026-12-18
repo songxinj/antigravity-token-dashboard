@@ -1,20 +1,12 @@
 <!DOCTYPE html>
+<!-- Generated from templates/shell.html & templates/partials/*.html; run `python -m server_core.html_assembler` after editing templates. -->
 <html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Antigravity Token 用量统计</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='7' fill='%2315171e'/><path d='M8 19V14M14 19V9M20 19V12' stroke='%23a58bf9' stroke-width='2.6' stroke-linecap='round'/></svg>" />
-  <script>
-    (function () {
-      try {
-        var saved = localStorage.getItem('agy_token_dashboard_theme');
-        if (saved === 'light' || saved === 'dark') {
-          document.documentElement.setAttribute('data-theme', saved);
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <script src="assets/theme-init.js"></script>
   <link rel="stylesheet" href="assets/styles/tokens.css" />
   <link rel="stylesheet" href="assets/style.css" />
   <link rel="stylesheet" href="assets/styles/header.css" />
@@ -851,23 +843,6 @@
     </main>
   </div>
 
-  <nav id="quickNavDock" class="quick-nav-dock" aria-label="页面快速导航" hidden>
-    <span class="quick-nav-indicator" id="quickNavIndicator" aria-hidden="true"></span>
-    <button type="button" class="qnav-btn is-active" data-nav-target="kpiGrid" aria-current="location">概览</button>
-    <button type="button" class="qnav-btn" data-nav-target="trendSection">趋势</button>
-    <button type="button" class="qnav-btn" data-nav-target="toolsSection">工具</button>
-    <button type="button" class="qnav-btn" data-nav-target="workspaceSection">工作区</button>
-    <button type="button" class="qnav-btn" data-nav-target="heatmapSection">热力图</button>
-    <button type="button" class="qnav-btn" data-nav-target="speedSection">速度</button>
-    <button type="button" class="qnav-btn" data-nav-target="tableSection">明细</button>
-    <span class="qnav-sep" aria-hidden="true"></span>
-    <button type="button" class="qnav-top-btn" id="quickNavTopBtn" aria-label="回到顶部" title="回到顶部">
-      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M8 12.5V3.5M4 7.2L8 3.2l4 4" />
-      </svg>
-    </button>
-  </nav>
-
   <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
   <aside class="drawer" id="detailDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" tabindex="-1" inert>
     <div class="drawer-header">
@@ -959,6 +934,23 @@
     </div>
   </aside>
 
+  <nav id="quickNavDock" class="quick-nav-dock" aria-label="页面快速导航" hidden>
+    <span class="quick-nav-indicator" id="quickNavIndicator" aria-hidden="true"></span>
+    <button type="button" class="qnav-btn is-active" data-nav-target="kpiGrid" aria-current="location">概览</button>
+    <button type="button" class="qnav-btn" data-nav-target="trendSection">趋势</button>
+    <button type="button" class="qnav-btn" data-nav-target="toolsSection">工具</button>
+    <button type="button" class="qnav-btn" data-nav-target="workspaceSection">工作区</button>
+    <button type="button" class="qnav-btn" data-nav-target="heatmapSection">热力图</button>
+    <button type="button" class="qnav-btn" data-nav-target="speedSection">速度</button>
+    <button type="button" class="qnav-btn" data-nav-target="tableSection">明细</button>
+    <span class="qnav-sep" aria-hidden="true"></span>
+    <button type="button" class="qnav-top-btn" id="quickNavTopBtn" aria-label="回到顶部" title="回到顶部">
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 12.5V3.5M4 7.2L8 3.2l4 4" />
+      </svg>
+    </button>
+  </nav>
+
   <div class="modal-backdrop" id="syncGuideBackdrop" hidden></div>
   <div class="modal-dialog glass-popover" id="syncGuideModal" role="dialog" aria-modal="true" aria-labelledby="syncGuideTitle" tabindex="-1" hidden>
     <div class="modal-header">
@@ -988,7 +980,7 @@
     <div class="modal-header">
       <div class="pricing-modal-head-text">
         <h2 class="modal-title" id="pricingModalTitle">模型参考单价设置</h2>
-        <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075，仅保存在本地浏览器</p>
+        <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075；在线模式自动持久化至本地 data/settings.json</p>
       </div>
       <button type="button" class="drawer-close" id="pricingCloseBtn" aria-label="关闭单价设置" title="关闭 (Esc)">
         <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
@@ -1043,11 +1035,18 @@
       <div class="pricing-empty" id="pricingEmptyMsg" hidden>没有匹配的模型</div>
     </div>
 
-    <div class="pricing-disclaimer">注：估算按基础输入 / 缓存读取 / 输出参考单价计算，不含显式缓存写入或存储附加费及 &gt;200K 超长上下文阶梯加价。</div>
+    <div class="pricing-disclaimer">
+      <span>注：估算按基础输入 / 缓存读取 / 输出参考单价计算，不含显式缓存写入或存储附加费及 &gt;200K 超长上下文阶梯加价。</span>
+      <label class="pricing-autosync-opt" title="默认关闭以保持纯离线体验；开启后首次打开页面将自动拉取公开汇率与参考单价">
+        <input type="checkbox" id="pricingAutoSyncToggle" class="custom-checkbox" />
+        <span>启动时自动联网同步参考价</span>
+      </label>
+    </div>
 
     <div class="pricing-footer">
       <div class="pricing-footer-summary tabular-nums" id="pricingFooterSummary"></div>
       <div class="pricing-footer-actions">
+        <button type="button" class="btn btn-subtle" id="pricingResetBtn" title="清除自定义单价与在线缓存，恢复内置默认参考单价与汇率">恢复默认</button>
         <button type="button" class="btn btn-accent" id="pricingDoneBtn">完成</button>
       </div>
     </div>
@@ -1056,21 +1055,23 @@
   <div class="toast-box" id="toastBox" aria-live="polite"></div>
 
   <script defer src="assets/charts.js"></script>
-  <script defer src="assets/charts-axes.js"></script>
-  <script defer src="assets/charts-tooltip.js"></script>
-  <script defer src="assets/charts-hover.js"></script>
-  <script defer src="assets/charts-cartesian.js"></script>
-  <script defer src="assets/charts-sparkline.js"></script>
-  <script defer src="assets/charts-bar-line.js"></script>
-  <script defer src="assets/charts-line.js"></script>
-  <script defer src="assets/charts-donut-legend.js"></script>
-  <script defer src="assets/charts-categorical.js"></script>
-  <script defer src="assets/charts-heatmap.js"></script>
-  <script defer src="assets/charts-hbar.js"></script>
+  <script defer src="assets/charts/axes.js"></script>
+  <script defer src="assets/charts/tooltip.js"></script>
+  <script defer src="assets/charts/hover.js"></script>
+  <script defer src="assets/charts/cartesian.js"></script>
+  <script defer src="assets/charts/sparkline.js"></script>
+  <script defer src="assets/charts/bar-line.js"></script>
+  <script defer src="assets/charts/line.js"></script>
+  <script defer src="assets/charts/donut-legend.js"></script>
+  <script defer src="assets/charts/categorical.js"></script>
+  <script defer src="assets/charts/heatmap.js"></script>
+  <script defer src="assets/charts/hbar.js"></script>
   <script defer src="assets/app/state.js"></script>
   <script defer src="assets/app/formatters.js"></script>
   <script defer src="assets/app/ui-utils.js"></script>
+  <script defer src="assets/app/pricing-catalog.js"></script>
   <script defer src="assets/app/pricing.js"></script>
+  <script defer src="assets/app/pricing-sync-client.js"></script>
   <script defer src="assets/app/pricing-modal.js"></script>
   <script defer src="assets/app/api-client.js"></script>
   <script defer src="assets/app/timelines.js"></script>
@@ -1101,6 +1102,7 @@
   <script defer src="assets/app/sync-nav.js"></script>
   <script defer src="assets/app/sync-scheduler.js"></script>
   <script defer src="assets/app/sync.js"></script>
+  <script defer src="assets/app/url-state.js"></script>
   <script defer src="assets/app.js"></script>
 </body>
 </html>

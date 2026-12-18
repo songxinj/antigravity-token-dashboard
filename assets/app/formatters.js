@@ -220,8 +220,8 @@
 
   function fmtDuration(sec) {
     if (sec === null || sec === undefined || !isFinite(sec)) return '—';
-    if (sec < 60) return sec.toFixed(1) + ' s';
-    if (sec >= 3600) {
+    if (sec < 59.95) return sec.toFixed(1) + ' s';
+    if (sec >= 3599.5) {
       var hours = Math.floor(sec / 3600);
       var mins = Math.round((sec - hours * 3600) / 60);
       if (mins === 60) {
@@ -236,6 +236,7 @@
       m += 1;
       s = 0;
     }
+    if (m >= 60) return '1 小时 0 分';
     return m + ' 分 ' + s + ' 秒';
   }
 

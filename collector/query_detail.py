@@ -269,6 +269,7 @@ def query_conversation_detail(
             end_ts=bounds.end_ts,
             models=params.models,
             workspaces=params.workspaces,
+            exclude_workspaces=params.exclude_workspaces,
         )
         scope_col = "root_idx" if effective_rollup else "conv_idx"
         rec_rows = (

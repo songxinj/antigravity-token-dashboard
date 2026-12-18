@@ -1,0 +1,33 @@
+<!-- 核心分析图表 -->
+<section class="charts-grid charts-grid-a" id="trendSection" aria-label="用量趋势与模型占比">
+  <article class="chart-card card trend-card">
+    <div class="chart-header">
+      <div>
+        <h2 class="chart-title" id="trendTitle">每日 Token 趋势</h2>
+        <p class="chart-sub" id="trendSub">按本地自然日堆叠展示输入、缓存读取与输出</p>
+      </div>
+      <div class="chart-header-tools">
+        <div class="trend-legend" id="trendLegend" aria-label="图例">
+          <span class="trend-leg-item"><i style="background:var(--c-input)"></i>输入</span>
+          <span class="trend-leg-item"><i style="background:var(--c-cache)"></i>缓存读取</span>
+          <span class="trend-leg-item"><i style="background:var(--c-output)"></i>输出</span>
+        </div>
+        <div class="segmented segmented-xs" id="trendModeGroup" role="group" aria-label="趋势图展示方式">
+          <button type="button" class="seg-btn seg-btn-xs active" data-trend-mode="split" aria-pressed="true">分时</button>
+          <button type="button" class="seg-btn seg-btn-xs" data-trend-mode="cumulative" aria-pressed="false">累计</button>
+        </div>
+      </div>
+    </div>
+    <div class="chart-body" id="chartTrend"></div>
+  </article>
+
+  <article class="chart-card card donut-card">
+    <div class="chart-header">
+      <div>
+        <h2 class="chart-title">模型用量占比</h2>
+        <p class="chart-sub" id="modelsSub">各模型总 Token 分布</p>
+      </div>
+    </div>
+    <div class="chart-body" id="chartModels"></div>
+  </article>
+</section>

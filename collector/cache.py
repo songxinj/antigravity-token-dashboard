@@ -98,15 +98,19 @@ def _build_metadata_fingerprint(
     return [summaries_fp, members_fp]
 
 
-def _build_outputs_fingerprint(out_dir: Path) -> list[int] | None:
-    """Return [json_mtime, json_size, js_mtime, js_size, db_mtime, db_size] if all outputs exist."""
+def _build_outputs_fingerprint(out_dir: Path, *, include_offline: bool = True) -> list[int] | None:
+    """Return output file mtime/size fingerprint (6 ints with offline bundles, or 2 ints for SQLite-only)."""
+    db_path = out_dir / "dashboard.sqlite"
+    dm, ds = _stat_file_pair(db_path)
+    if ds <= 0:
+        return None
+    if not include_offline:
+        return [dm, ds]
     json_path = out_dir / "data.json"
     js_path = out_dir / "data.js"
-    db_path = out_dir / "dashboard.sqlite"
     jm, js = _stat_file_pair(json_path)
     km, ks = _stat_file_pair(js_path)
-    dm, ds = _stat_file_pair(db_path)
-    if js <= 0 or ks <= 0 or ds <= 0:
+    if js <= 0 or ks <= 0:
         return None
     return [jm, js, km, ks, dm, ds]
 
@@ -358,6 +362,22 @@ def _extracted_to_cache_entry(
     }
 
 
+def _outputs_fp_matches(
+    saved_fp: list[int] | None,
+    current_fp: list[int] | None,
+    *,
+    include_offline: bool,
+) -> bool:
+    if saved_fp is None or current_fp is None:
+        return False
+    if saved_fp == current_fp:
+        return True
+    # A full snapshot (6 ints: json, js, db) also satisfies a SQLite-only check (last 2 ints: db).
+    if not include_offline and len(saved_fp) == 6 and len(current_fp) == 2:
+        return saved_fp[-2:] == current_fp
+    return False
+
+
 def try_unchanged_fast_path(
     *,
     loaded_doc: LoadedCacheDoc,
@@ -366,6 +386,7 @@ def try_unchanged_fast_path(
     db_candidates_map: dict[str, list[tuple[Path, int, int, int, int]]],
     brain_artifacts: BrainArtifacts,
     current_meta_fp: list[Any],
+    include_offline: bool = True,
 ) -> dict[str, Any] | None:
     """Return cached stats dict (with unchanged=True) if ALL sources & outputs are identical."""
     entries = loaded_doc.entries
@@ -376,8 +397,8 @@ def try_unchanged_fast_path(
     if current_meta_fp != loaded_doc.meta_fp:
         return None
 
-    current_outputs_fp = _build_outputs_fingerprint(out_dir)
-    if current_outputs_fp is None or current_outputs_fp != loaded_doc.outputs_fp:
+    current_outputs_fp = _build_outputs_fingerprint(out_dir, include_offline=include_offline)
+    if not _outputs_fp_matches(loaded_doc.outputs_fp, current_outputs_fp, include_offline=include_offline):
         return None
 
     from collector.db import DB_FILENAME, is_dashboard_sqlite_fresh

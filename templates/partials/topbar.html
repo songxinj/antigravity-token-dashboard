@@ -1,0 +1,198 @@
+<header class="topbar" id="topbar">
+  <div class="topbar-main">
+    <div class="brand-wrap">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="20" height="20" fill="none">
+          <path d="M8 19V14M14 19V9M20 19V12" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1 class="app-title">Antigravity Token 用量统计</h1>
+        <div class="meta-line">
+          <span class="meta-text tabular-nums" id="generatedAtBadge">等待数据加载</span>
+          <span class="meta-text tabular-nums" id="dataSummaryBadge" hidden></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="split-btn" id="syncSplitWrap">
+        <button type="button" class="btn btn-accent split-btn-main" id="syncDataBtn" aria-label="同步数据（增量）" title="增量同步：仅重新解析有变化的会话（快速）">
+          <svg class="sync-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16.5 9.5a6.5 6.5 0 0 1-11.2 4.5M3.5 10.5a6.5 6.5 0 0 1 11.2-4.5" />
+            <path d="M14.7 3.2v3h-3M5.3 16.8v-3h3" />
+          </svg>
+          <span id="syncBtnText">同步数据</span>
+        </button>
+        <button type="button" class="btn btn-accent split-btn-caret" id="syncMenuBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="syncMenu" aria-label="更多同步方式" title="更多同步方式（全量重建）">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </button>
+        <div class="sync-menu glass-popover" id="syncMenu" role="menu" aria-label="同步方式" hidden>
+          <button type="button" class="sync-menu-item" role="menuitem" data-sync-mode="incremental">
+            <span class="sync-menu-title">增量同步<span class="sync-menu-tag">默认</span></span>
+            <span class="sync-menu-desc">只重新解析有变化的会话，通常几秒内完成</span>
+          </button>
+          <button type="button" class="sync-menu-item" role="menuitem" data-sync-mode="full">
+            <span class="sync-menu-title">全量重建</span>
+            <span class="sync-menu-desc">忽略缓存，重新解析全部本地日志（较慢，用于数据异常时修复）</span>
+          </button>
+        </div>
+      </div>
+      <div class="auto-sync-wrap" id="autoSyncWrap">
+        <button type="button" class="btn auto-sync-btn" id="autoSyncBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="autoSyncMenu" aria-label="自动同步设置" title="设置定时自动增量同步">
+          <span class="auto-sync-dot" aria-hidden="true"></span>
+          <svg class="auto-sync-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="10" cy="10.5" r="6.5" />
+            <path d="M10 7.2v3.5l2.3 1.4M7.8 2.5h4.4" />
+          </svg>
+          <span class="auto-sync-label" id="autoSyncLabel">自动: 关</span>
+          <svg class="chevron" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+        </button>
+        <div class="auto-sync-menu glass-popover" id="autoSyncMenu" role="menu" aria-label="自动同步间隔" hidden>
+          <div class="auto-sync-menu-head">自动增量同步</div>
+          <button type="button" class="auto-sync-item is-selected" role="menuitemradio" aria-checked="true" data-auto-sec="0">
+            <span>关闭</span>
+            <span class="auto-sync-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="auto-sync-item" role="menuitemradio" aria-checked="false" data-auto-sec="30">
+            <span>每 30 秒</span>
+            <span class="auto-sync-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="auto-sync-item" role="menuitemradio" aria-checked="false" data-auto-sec="60">
+            <span>每 1 分钟</span>
+            <span class="auto-sync-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="auto-sync-item" role="menuitemradio" aria-checked="false" data-auto-sec="300">
+            <span>每 5 分钟</span>
+            <span class="auto-sync-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="auto-sync-item" role="menuitemradio" aria-checked="false" data-auto-sec="900">
+            <span>每 15 分钟</span>
+            <span class="auto-sync-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="auto-sync-item" role="menuitemradio" aria-checked="false" data-auto-sec="1800">
+            <span>每 30 分钟</span>
+            <span class="auto-sync-check" aria-hidden="true"></span>
+          </button>
+          <div class="auto-sync-hint" id="autoSyncHint" hidden>自动增量同步 · 后台标签页暂停</div>
+        </div>
+      </div>
+      <input type="file" id="jsonFileInput" accept=".json,application/json" hidden />
+      <button type="button" class="btn" id="importJsonBtn" aria-label="导入 JSON" title="从本地选择 data.json 文件导入">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M10 13V3m0 0L6.5 6.5M10 3l3.5 3.5" />
+          <path d="M3 13.5v1.8A1.7 1.7 0 0 0 4.7 17h10.6a1.7 1.7 0 0 0 1.7-1.7v-1.8" />
+        </svg>
+        <span>导入 JSON</span>
+      </button>
+      <button type="button" class="btn btn-icon" id="themeToggleBtn" aria-label="切换深色或亮色主题" title="切换深色 / 亮色主题">
+        <span class="theme-icon" id="themeIcon" aria-hidden="true"></span>
+        <span class="sr-only" id="themeLabel">亮色模式</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="filter-bar" id="filterBar">
+    <div class="filter-group">
+      <span class="filter-label">时间</span>
+      <div class="segmented" id="datePresetGroup" role="group" aria-label="时间范围快捷选择">
+        <button type="button" class="seg-btn active" data-preset="today">今天</button>
+        <button type="button" class="seg-btn" data-preset="24h" title="滚动近 24 小时">24h</button>
+        <button type="button" class="seg-btn" data-preset="yesterday" title="昨天一整天">昨天</button>
+        <button type="button" class="seg-btn" data-preset="3d" title="近 3 天（含今天）">3天</button>
+        <button type="button" class="seg-btn" data-preset="7d" title="近 7 天（含今天）">7天</button>
+        <button type="button" class="seg-btn" data-preset="30d" title="近 30 天（含今天）">30天</button>
+        <button type="button" class="seg-btn" data-preset="90d" title="近 90 天（含今天）">90天</button>
+        <button type="button" class="seg-btn" data-preset="all">全部</button>
+        <button type="button" class="seg-btn" data-preset="custom">自定义</button>
+      </div>
+      <div class="custom-date-range" id="customDateGroup">
+        <div class="date-field-wrap" id="startDateWrap">
+          <div class="date-field" id="startDateField">
+            <input type="text" id="startDate" class="date-text-input" placeholder="开始 YYYY-MM-DD" inputmode="numeric" autocomplete="off" aria-label="开始日期" />
+            <button type="button" class="date-cal-btn" id="startDateBtn" aria-label="打开开始日期日历" aria-expanded="false">
+              <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="3.5" width="13" height="12" rx="2.5" />
+                <path d="M5.5 2v2.5M12.5 2v2.5M2.5 7.5h13" />
+              </svg>
+            </button>
+          </div>
+          <div class="date-error" id="startDateError" hidden>日期格式无效</div>
+          <div class="calendar-popover glass-popover" id="startCalPopover" hidden role="dialog" aria-label="选择开始日期"></div>
+        </div>
+        <span class="date-sep">至</span>
+        <div class="date-field-wrap" id="endDateWrap">
+          <div class="date-field" id="endDateField">
+            <input type="text" id="endDate" class="date-text-input" placeholder="结束 YYYY-MM-DD" inputmode="numeric" autocomplete="off" aria-label="结束日期" />
+            <button type="button" class="date-cal-btn" id="endDateBtn" aria-label="打开结束日期日历" aria-expanded="false">
+              <svg viewBox="0 0 18 18" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2.5" y="3.5" width="13" height="12" rx="2.5" />
+                <path d="M5.5 2v2.5M12.5 2v2.5M2.5 7.5h13" />
+              </svg>
+            </button>
+          </div>
+          <div class="date-error" id="endDateError" hidden>日期格式无效</div>
+          <div class="calendar-popover glass-popover" id="endCalPopover" hidden role="dialog" aria-label="选择结束日期"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="filter-group">
+      <span class="filter-label" id="modelFilterLabel">模型</span>
+      <div class="dropdown" id="modelFilterWrap">
+        <button type="button" class="select-trigger" id="modelFilterBtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="modelFilterLabel modelFilterText">
+          <span class="select-trigger-text" id="modelFilterText">全部模型</span>
+          <svg class="chevron" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" />
+          </svg>
+        </button>
+        <div class="dropdown-menu glass-popover" id="modelFilterMenu" hidden>
+          <div class="dropdown-search-wrap">
+            <svg class="dropdown-search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.8" />
+              <path d="M10.8 10.8L14 14" />
+            </svg>
+            <input type="text" id="modelSearchInput" class="dropdown-search-input" placeholder="搜索模型名称..." aria-label="搜索模型名称" autocomplete="off" />
+          </div>
+          <div class="dropdown-actions">
+            <button type="button" class="link-btn" id="modelSelectAll">全选</button>
+            <button type="button" class="link-btn" id="modelClearAll">取消全选</button>
+            <span class="selected-count" id="modelSelectedCount">0/0</span>
+          </div>
+          <div class="dropdown-list" id="modelCheckboxList" role="listbox" aria-multiselectable="true" aria-label="模型选择"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="filter-group">
+      <span class="filter-label" id="workspaceFilterLabel">工作区</span>
+      <div class="dropdown" id="workspaceFilterWrap">
+        <button type="button" class="select-trigger" id="workspaceFilterBtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="workspaceFilterLabel workspaceFilterText">
+          <span class="select-trigger-text" id="workspaceFilterText">全部工作区</span>
+          <svg class="chevron" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" />
+          </svg>
+        </button>
+        <div class="dropdown-menu glass-popover" id="workspaceFilterMenu" hidden>
+          <div class="dropdown-search-wrap">
+            <svg class="dropdown-search-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.8" />
+              <path d="M10.8 10.8L14 14" />
+            </svg>
+            <input type="text" id="workspaceSearchInput" class="dropdown-search-input" placeholder="搜索工作区名称..." aria-label="搜索工作区名称" autocomplete="off" />
+          </div>
+          <div class="dropdown-actions">
+            <button type="button" class="link-btn" id="workspaceSelectAll">全选</button>
+            <button type="button" class="link-btn" id="workspaceClearAll">取消全选</button>
+            <span class="selected-count" id="workspaceSelectedCount">0/0</span>
+          </div>
+          <div class="dropdown-list" id="workspaceOptionList" role="listbox" aria-multiselectable="true" aria-label="工作区选择"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="filter-group filter-group-end">
+      <button type="button" class="btn btn-subtle btn-sm" id="resetFiltersBtn" title="恢复默认筛选（今天 / 全部模型 / 全部工作区）">重置筛选</button>
+    </div>
+  </div>
+</header>

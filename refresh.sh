@@ -24,7 +24,7 @@ BASE_URL="http://127.0.0.1:${PORT}"
 
 open_url() {
   local url="$1"
-  if command -v open >/dev/null 2>&1; then
+  if [ "$(uname -s)" = "Darwin" ] && command -v open >/dev/null 2>&1; then
     open "$url" >/dev/null 2>&1 || true
   elif command -v xdg-open >/dev/null 2>&1; then
     xdg-open "$url" >/dev/null 2>&1 || true
@@ -68,6 +68,11 @@ try:
     if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
         try:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        except OSError:
+            pass
+    else:
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         except OSError:
             pass
     s.bind(('127.0.0.1', p))

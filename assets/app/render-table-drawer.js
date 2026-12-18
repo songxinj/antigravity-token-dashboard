@@ -68,10 +68,13 @@
     };
   }
 
+  var convReqSeq = 0;
+
   function setConvTableLoading(loading) {
     var state = App.state;
     var dom = App.dom;
     state.convLoading = Boolean(loading);
+    if (!state.convLoading) convReqSeq += 1;
     if (dom.convTablePanel) {
       dom.convTablePanel.classList.toggle('is-loading', state.convLoading);
       dom.convTablePanel.setAttribute('aria-busy', state.convLoading ? 'true' : 'false');
@@ -80,12 +83,15 @@
 
   function refreshServerConversations(opts) {
     var state = App.state;
-    if (state.dataMode !== 'server' || !state.raw || !App.ApiClient) return Promise.resolve();
+    if (state.dataMode !== 'server' || !state.raw || !App.ApiClient) return Promise.resolve(false);
     var PAGE_SIZE = state.pageSize || App.PAGE_SIZE || 10;
     state.convPageDirty = false;
+    var reqSeq = ++convReqSeq;
     setConvTableLoading(true);
     return App.ApiClient.fetchConversations(opts).then(function (data) {
-      if (state.dataMode !== 'server') return;
+      if (reqSeq !== convReqSeq || state.dataMode !== 'server' || state.tableTab !== 'conv' || state.convPageDirty) {
+        return false;
+      }
       setConvTableLoading(false);
       var rawItems = data && Array.isArray(data.items) ? data.items : [];
       var rows = new Array(rawItems.length);
@@ -107,12 +113,15 @@
       };
       state.filteredRows = rows;
       renderTableUI();
+      return true;
     }, function (err) {
-      if (App.isAbortError && App.isAbortError(err)) return;
+      if (App.isAbortError && App.isAbortError(err)) return false;
+      if (reqSeq !== convReqSeq || state.dataMode !== 'server') return false;
       setConvTableLoading(false);
       if (typeof App.showToast === 'function') {
         App.showToast('加载会话列表失败：' + ((err && err.message) || '网络错误'), true);
       }
+      return false;
     });
   }
 
@@ -356,9 +365,19 @@
     addBtn('下一页', cur + 1, cur >= totalPages, false, 'next');
   }
 
-  // 分页重建 DOM 后把键盘焦点放回等价按钮，避免焦点丢到 <body>
+  // 分页重建 DOM 后仅在无模态层且焦点仍在分页区/已落空到 body 时恢复焦点，避免抢走搜索框或抽屉焦点
   function restorePaginationFocus(role) {
+    var state = App.state;
+    if (state.drawer || state.pricingModalOpen || state.syncGuideOpen) return;
     var controls = App.dom.paginationControls;
+    if (!controls) return;
+    if (typeof document !== 'undefined' && document.activeElement) {
+      var activeEl = document.activeElement;
+      var safeFocus = activeEl === document.body ||
+        activeEl === document.documentElement ||
+        (typeof controls.contains === 'function' && controls.contains(activeEl));
+      if (!safeFocus) return;
+    }
     var target = null;
     if (role === 'prev' || role === 'next') {
       target = controls.querySelector('.page-btn[data-role="' + role + '"]:not(:disabled)');
@@ -370,6 +389,7 @@
   App.STRING_SORT_KEYS = STRING_SORT_KEYS;
   App.cssEscape = cssEscape;
   App.normalizeServerConvRow = normalizeServerConvRow;
+  App.setConvTableLoading = setConvTableLoading;
   App.refreshServerConversations = refreshServerConversations;
   App.applyTableFilterSortAndRender = applyTableFilterSortAndRender;
   App.numCell = numCell;

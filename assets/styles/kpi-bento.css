@@ -201,11 +201,19 @@ html[data-theme="light"] .kpi-grid-secondary {
 
 @media (max-width: 1080px) {
   .kpi-grid-primary {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .kpi-hero {
-    grid-column: 1 / -1;
+    padding: 18px 20px 12px;
+  }
+
+  .kpi-hero .kpi-value {
+    font-size: clamp(26px, 2.8vw, 34px);
+  }
+
+  .kpi-hero .kpi-sparkline {
+    height: 46px;
   }
 
   .kpi-grid-secondary {

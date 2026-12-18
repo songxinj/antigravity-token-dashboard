@@ -34,11 +34,11 @@ const UI_MODULES = [
 
 // Optional split modules from frontend-ui that may still be mid-landing during parallel work
 const OPTIONAL_SPLIT_MODULES = new Set([
-  'assets/charts-axes.js',
-  'assets/charts-hover.js',
-  'assets/charts-sparkline.js',
-  'assets/charts-line.js',
-  'assets/charts-donut-legend.js',
+  'assets/charts/axes.js',
+  'assets/charts/hover.js',
+  'assets/charts/sparkline.js',
+  'assets/charts/line.js',
+  'assets/charts/donut-legend.js',
   'assets/app/overview-data.js',
   'assets/app/table-controls.js',
   'assets/app/drawer-view-model.js'
@@ -150,21 +150,23 @@ function createSandbox(extraFiles = []) {
 
   const loadFiles = [
     'assets/charts.js',
-    'assets/charts-axes.js',
-    'assets/charts-tooltip.js',
-    'assets/charts-hover.js',
-    'assets/charts-cartesian.js',
-    'assets/charts-sparkline.js',
-    'assets/charts-bar-line.js',
-    'assets/charts-line.js',
-    'assets/charts-donut-legend.js',
-    'assets/charts-categorical.js',
-    'assets/charts-heatmap.js',
-    'assets/charts-hbar.js',
+    'assets/charts/axes.js',
+    'assets/charts/tooltip.js',
+    'assets/charts/hover.js',
+    'assets/charts/cartesian.js',
+    'assets/charts/sparkline.js',
+    'assets/charts/bar-line.js',
+    'assets/charts/line.js',
+    'assets/charts/donut-legend.js',
+    'assets/charts/categorical.js',
+    'assets/charts/heatmap.js',
+    'assets/charts/hbar.js',
     'assets/app/state.js',
     'assets/app/formatters.js',
     'assets/app/ui-utils.js',
+    'assets/app/pricing-catalog.js',
     'assets/app/pricing.js',
+    'assets/app/pricing-sync-client.js',
     'assets/app/pricing-modal.js',
     'assets/app/api-client.js',
     'assets/app/timelines.js',
@@ -173,6 +175,7 @@ function createSandbox(extraFiles = []) {
     'assets/app/data-engine.js',
     'assets/app/server-overview-adapter.js',
     'assets/app/server-adapter.js',
+    'assets/app/url-state.js',
     ...extraFiles
   ];
   for (const rel of loadFiles) {
@@ -1775,4 +1778,236 @@ test('Heatmap scope decoupling (default all), metric switch, single-day adaptive
   AgyApp.setHeatmapMetric('requests');
   assert.equal(renderedSingleDay, true);
   assert.equal(AgyApp.getHeatmapInsights(AgyApp.state.agg, 'requests').total, 1);
+});
+
+test('Pricing reset, server settings hydration, URL state sync & keyboard shortcuts', async () => {
+  const ctx = createSandbox(UI_MODULES);
+  const { AgyApp } = ctx;
+  AgyApp.cacheDom();
+
+  // 1. Default autoSync is false (no silent outbound pricing fetch by default)
+  assert.equal(AgyApp.state.pricing.autoSync, false);
+  assert.ok(AgyApp.PRICING_CATALOG && Array.isArray(AgyApp.PRICING_CATALOG.defaultSyncFamilies));
+
+  // 2. Per-model reset and full resetPricingToDefault
+  AgyApp.state.pricing.rate = 7.25;
+  AgyApp.state.pricing.overrides = {
+    'Gemini 4 Neon': { input: 9.9, cache: 0.9, output: 29.9 },
+    'Claude Opus 5.5': { input: 8.8, cache: 0.8, output: 28.8 }
+  };
+  assert.equal(AgyApp.resetModelPriceOverride('Gemini 4 Neon (XHigh)'), true);
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 4 Neon (XHigh)').isCustom, false);
+  assert.equal(AgyApp.getEffectiveModelPrice('Claude Opus 5.5 (High)').isCustom, true);
+
+  AgyApp.resetPricingToDefault();
+  assert.equal(AgyApp.state.pricing.rate, AgyApp.DEFAULT_USD_CNY_RATE);
+  assert.equal(AgyApp.countCustomPriceOverrides(), 0);
+  assert.equal(AgyApp.state.pricing.live, null);
+
+  // 3. Hydrate settings from /api/settings overrides local defaults
+  AgyApp.state.syncAvailable = true;
+  ctx.fetch = async (url) => {
+    if (url === '/api/settings') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          exists: true,
+          settings: {
+            pricing: {
+              currency: 'CNY',
+              rate: 7.05,
+              autoSync: true,
+              overrides: { 'Gemini 4 Neon': { input: 3.5, cache: 0.2, output: 16.0 } }
+            }
+          }
+        })
+      };
+    }
+    throw new Error('unexpected fetch: ' + url);
+  };
+  const hydrated = await AgyApp.hydrateSettingsFromServer();
+  assert.equal(hydrated, true);
+  assert.equal(AgyApp.state.pricing.currency, 'CNY');
+  assert.equal(AgyApp.state.pricing.rate, 7.05);
+  assert.equal(AgyApp.state.pricing.autoSync, true);
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 4 Neon (High)').input, 3.5);
+
+  // 4. URL query serialization & round-trip restoration
+  const nowTs = Math.floor(Date.now() / 1000);
+  AgyApp.loadData({
+    generated_at: new Date().toISOString(),
+    models: ['Gemini 4 Neon (High)', 'Claude Opus 5.5 (High)'],
+    conversations: [
+      { id: 'conv-alpha', title: 'Alpha', workspace: 'projA', first_ts: nowTs - 100, last_ts: nowTs },
+      { id: 'conv-beta', title: 'Beta', workspace: 'projB', first_ts: nowTs - 200, last_ts: nowTs - 50 }
+    ],
+    records: [
+      [nowTs, 0, 0, 1000, 2000, 300, 1.5, 0],
+      [nowTs - 50, 1, 1, 500, 500, 100, 1.0, 0]
+    ]
+  }, 'url-test.json');
+
+  AgyApp.state.preset = '30d';
+  AgyApp.state.selectedModels = new Set([0]);
+  AgyApp.state.selectedWorkspaces = new Set(['projA']);
+  AgyApp.state.tableTab = 'model';
+  AgyApp.state.modelTableSearch = 'neon';
+  AgyApp.state.trendMode = 'cumulative';
+  AgyApp.state.heatmapScope = '7d';
+  AgyApp.state.heatmapMetric = 'requests';
+  AgyApp.state.drawer = { viewIdx: 0, rootIdx: 0 };
+
+  const qs = AgyApp.serializeStateToQuery();
+  const parsed = AgyApp.parseUrlStateFromSearch('?' + qs);
+  assert.equal(parsed.preset, '30d');
+  assert.deepEqual(parsed.models, ['Gemini 4 Neon (High)']);
+  assert.deepEqual(parsed.workspaces, ['projA']);
+  assert.equal(parsed.tab, 'model');
+  assert.equal(parsed.q, 'neon');
+  assert.equal(parsed.trend, 'cumulative');
+  assert.equal(parsed.hmScope, '7d');
+  assert.equal(parsed.hmMetric, 'requests');
+  assert.equal(parsed.conv, 'conv-alpha');
+
+  // Reset and re-apply parsed URL state
+  AgyApp.resetFiltersToDefault(false);
+  AgyApp.state.drawer = null;
+  AgyApp.state.tableTab = 'conv';
+  AgyApp.applyParsedUrlState(parsed);
+  assert.equal(AgyApp.state.preset, '30d');
+  assert.equal(AgyApp.state.selectedModels.has(0), true);
+  assert.equal(AgyApp.state.selectedModels.has(1), false);
+  assert.equal(AgyApp.state.selectedWorkspaces.has('projA'), true);
+  assert.equal(AgyApp.state.tableTab, 'model');
+  assert.equal(AgyApp.state.modelTableSearch, 'neon');
+  assert.equal(AgyApp.state.drawer.viewIdx, 0);
+
+  // 5. Global keyboard shortcuts ('/' focuses search; '[' / ']' cycles presets; ignores input targets)
+  AgyApp.state.drawer = null;
+  AgyApp.state.preset = 'today';
+  let searchFocused = false;
+  AgyApp.dom.convSearchInput.focus = () => { searchFocused = true; };
+  AgyApp.dom.dashboardContent.hidden = false;
+
+  AgyApp.handleGlobalShortcutKeydown({ key: '/', target: { tagName: 'BODY' }, preventDefault: () => {} });
+  assert.equal(searchFocused, true);
+
+  AgyApp.handleGlobalShortcutKeydown({ key: ']', target: { tagName: 'BODY' }, preventDefault: () => {} });
+  assert.equal(AgyApp.state.preset, '24h');
+
+  // Must ignore shortcuts while typing inside an <input>
+  AgyApp.handleGlobalShortcutKeydown({ key: ']', target: { tagName: 'INPUT' }, preventDefault: () => {} });
+  assert.equal(AgyApp.state.preset, '24h');
+
+  // '/' shortcut must be ignored while detail drawer is open
+  searchFocused = false;
+  AgyApp.state.drawer = { viewIdx: 0, rootIdx: 0 };
+  AgyApp.handleGlobalShortcutKeydown({ key: '/', target: { tagName: 'BODY' }, preventDefault: () => {} });
+  assert.equal(searchFocused, false);
+});
+
+test('Audit regressions: ?conv= deep-link, heatmap abort channel, URL compactness, pricing & formatters', async () => {
+  const ctx = createSandbox(UI_MODULES);
+  const { AgyApp } = ctx;
+  ctx.location.search = '?preset=all&conv=conv-deep';
+  AgyApp.cacheDom();
+
+  // 1. ?conv=<id> deep-link MUST stay open after initial loadData() (not immediately closed!)
+  const nowSec = Math.floor(Date.now() / 1000) - 600;
+  AgyApp.loadData({
+    generated_at: new Date().toISOString(),
+    models: ['Gemini 4 Neon (High)', 'Claude Opus 5.5 (High)'],
+    tools: ['read_file'],
+    conversations: [{ id: 'conv-deep', title: 'Deep Linked Conv', workspace: 'projA' }],
+    records: [[nowSec, 0, 0, 1000, 200, 300, 2.0, 0]],
+    tool_calls: [[nowSec, 0, 0, 0, 0, 0, 100, 0, 0]],
+  }, 'deep.json');
+  assert.ok(AgyApp.state.drawer, '?conv= deep-link drawer must remain open after loadData()');
+  assert.equal(AgyApp.state.drawer.viewIdx, 0);
+
+  // 2. Inverse URL encoding (xmodel / xws) & 1KB query length cap + open-ended custom & invalid date guard
+  AgyApp.state.sortedModels = Array.from({ length: 12 }, (_, i) => ({ idx: i, name: 'Model-Very-Long-Name-' + i }));
+  AgyApp.state.selectedModels = new Set(Array.from({ length: 11 }, (_, i) => i)); // only 1 excluded
+  AgyApp.state.workspaces = Array.from({ length: 40 }, (_, i) => ({ name: '中文工作区项目名称_' + i, total: 100 - i, convCount: 1 }));
+  AgyApp.state.selectedWorkspaces = new Set(AgyApp.state.workspaces.slice(0, 39).map((w) => w.name)); // only 1 excluded
+  const qsCompact = AgyApp.serializeStateToQuery();
+  assert.ok(qsCompact.length < 300, 'inverse encoding must keep query compact, got len=' + qsCompact.length);
+  const parsedCompact = AgyApp.parseUrlStateFromSearch('?' + qsCompact);
+  assert.deepEqual(parsedCompact.excludeModels, ['Model-Very-Long-Name-11']);
+  assert.deepEqual(parsedCompact.excludeWorkspaces, ['中文工作区项目名称_39']);
+
+  // Half-selected long names must still be capped <= 1000 chars
+  AgyApp.state.selectedWorkspaces = new Set(AgyApp.state.workspaces.slice(0, 20).map((w) => w.name));
+  const qsCapped = AgyApp.serializeStateToQuery();
+  assert.ok(qsCapped.length <= 1000, 'URL query must stay within 1KB cap, got len=' + qsCapped.length);
+
+  // Open-ended custom date & invalid date rejection
+  const parsedBadDate = AgyApp.parseUrlStateFromSearch('?preset=custom&start=2026-02-31&end=2026-12-01');
+  assert.equal(parsedBadDate.start, undefined);
+  assert.equal(parsedBadDate.end, '2026-12-01');
+  AgyApp.applyParsedUrlState(parsedBadDate);
+  assert.equal(AgyApp.state.preset, 'custom');
+  assert.equal(AgyApp.state.startDate, '');
+  assert.equal(AgyApp.state.endDate, '2026-12-01');
+
+  // 3. ApiClient uses exclude_workspace for >4 workspaces with >50% selected & clamps 1970-01-01
+  AgyApp.state.selectedWorkspaces = new Set(AgyApp.state.workspaces.slice(0, 39).map((w) => w.name));
+  AgyApp.state.startDate = '1970-01-01';
+  AgyApp.state.endDate = '1970-01-01';
+  const apiUrl = AgyApp.ApiClient.buildOverviewUrl({ tzOffset: -480, nowTs: 1795788000 });
+  const apiQ = new URLSearchParams(apiUrl.split('?')[1]);
+  assert.deepEqual(apiQ.getAll('exclude_workspace'), ['中文工作区项目名称_39']);
+  assert.equal(apiQ.getAll('workspace').length, 0);
+  assert.ok(Number(apiQ.get('start')) >= 0, 'start epoch must be clamped >= 0');
+
+  // 4. Pricing rejects null/empty/boolean as $0, guards prototype keys, and ignores invalid live entries
+  AgyApp.state.pricing.overrides = { 'Gemini 4 Neon': { input: 9.9, cache: 1.1, output: 19.9 } };
+  const syncRes = AgyApp.applyLivePricingSync({
+    prices: {
+      'Gemini 4 Neon': { input: '', cache: null, output: false },
+    },
+  });
+  assert.equal(syncRes.matchedCount, 0);
+  assert.equal(AgyApp.state.pricing.overrides['Gemini 4 Neon'].input, 9.9);
+  const protoPrice = AgyApp.getEffectiveModelPrice('constructor');
+  assert.equal(protoPrice.isLive, false);
+  assert.ok(protoPrice.input > 0);
+
+  // 5. setConvTableLoading is exported; formatters handle 0 and rounding boundaries cleanly
+  assert.equal(typeof AgyApp.setConvTableLoading, 'function');
+  assert.equal(AgyApp.fmtToolDuration(0), '0 s');
+  assert.equal(AgyApp.fmtToolDuration(0.005), '<0.01 s');
+  assert.equal(AgyApp.fmtDuration(59.96), '1 分 0 秒');
+  assert.equal(AgyApp.fmtDuration(3599.6), '1 小时 0 分');
+
+  // 6. refreshServerHeatmap uses dedicated 'heatmap' channel and never aborts in-flight overview
+  const fetchedUrls = [];
+  ctx.fetch = (url) => {
+    fetchedUrls.push(url);
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({
+        ok: true,
+        data_version: 'v1',
+        kpi: { total: 10, input: 5, cache_read: 2, output: 3, requests: 1, main_convs: 1, merged_subagents: 0, active_buckets: 1, active_hours: 1, avg_per_req: 10, avg_output_per_req: 3, cache_rate: 0.28, non_output: 7 },
+        models: [],
+        workspaces: [],
+        heatmap: { scope: '7d', total: 10, matrix: Array.from({ length: 7 }, () => Array(24).fill(0)), req_matrix: Array.from({ length: 7 }, () => Array(24).fill(0)), bands: [] },
+        trend: { mode: 'daily', labels: [], slots: [], range_str: '' },
+        speed: { bins: [], samples: 0 },
+        tools: { total_calls: 0, items: [] },
+      }),
+    });
+  };
+  AgyApp.state.dataMode = 'server';
+  AgyApp.state.dataVersion = 'v1';
+  const ovP = AgyApp.ApiClient.fetchOverview({ preset: '30d', nowTs: 1795788000 });
+  const hmP = AgyApp.ApiClient.fetchHeatmap({ heatmapScope: '7d', nowTs: 1795788000 });
+  const [ovRes, hmRes] = await Promise.all([ovP, hmP]);
+  assert.equal(ovRes.ok, true);
+  assert.equal(hmRes.ok, true);
+  assert.equal(fetchedUrls.length, 2);
 });

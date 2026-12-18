@@ -13,6 +13,12 @@
 - **只读与隐私安全**：严格只读解析本地 Antigravity 数据，服务仅绑定 `127.0.0.1`，不向任何外部服务器上传个人会话或用量数据。
 - **在线按需查询 + 离线双模式**：本地服务基于 SQLite3 提供毫秒级按需聚合与真分页，也支持双击 `index.html` 通过 `file://` 纯离线查看。
 
+## 界面预览
+
+> 以下长截图由本地**虚拟演示数据**渲染生成，不含任何真实个人会话或工作区信息。
+
+![Antigravity Token Dashboard 浅色主题完整界面预览](docs/screenshots/dashboard-light.png)
+
 ## 环境要求
 
 - **运行**：Python `3.9+`（零第三方包依赖）+ 现代浏览器（Chrome / Edge / Firefox / Safari）
@@ -33,16 +39,17 @@
 
 ### 方式二：手动运行采集、本地服务或离线打开
 
-1. **增量采集（支持零变更短路）或全量重建**：
+1. **增量采集（支持零变更短路与纯 SQLite 轻量模式）或全量重建**：
    ```bash
    python collect.py
+   python collect.py --no-offline
    python collect.py --full
    python collect.py --root "C:\Users\<用户名>\.gemini\antigravity" --out "./data"
    ```
 2. **启动本地服务（默认端口 `8765`）**：
    ```bash
    python server.py --port 8765
-   python server.py --port 8765 --no-browser
+   python server.py --port 8765 --no-browser --no-offline
    ```
 3. **纯离线查看**：采集完成后，直接双击 `index.html` 即可通过 `file://` 加载 `data/data.js`，或在页面顶部导入 `data/data.json`。
 
@@ -54,7 +61,7 @@
   - 对 `transcript.jsonl` 与 Swarm `members.json` 仅做只读解析，不创建、修改或删除源目录下的任何文件。
 - **网络访问边界**：
   - 本地服务仅监听 `127.0.0.1`，所有统计与查询均在本地完成，**不会上传任何个人对话、路径或 Token 数据**。
-  - 仅在价格配置同步（`server_pricing.py`）触发时，向公开汇率接口与 OpenRouter 公开模型列表请求只读定价元数据（不附带任何本地数据或凭据）；离线时自动使用内置参考费率。
+  - 仅在用户主动点击同步（或开启“启动时自动联网同步参考价”）时，通过价格配置同步（`server_core/pricing.py`）向公开汇率接口与 OpenRouter 公开模型列表请求只读定价元数据（不附带任何本地数据或凭据）；默认离线启动，不自动外联。
 - **开源分享提示**：仓库已通过 `.gitignore` 忽略 `data/` 与 `*.sqlite`，打包或提交前请确保不含个人 `data/` 目录。
 
 ## 数据来源与字段口径
@@ -81,9 +88,9 @@
 ## 指标与页面功能
 
 - **总 Token 与双行数值同屏**：`total = input + cache_read + output`；全站采用 **上方简写（K/M/B/T）+ 下方小号精确千分位** 双行展示（悬浮 Tooltip 同时提供精确值与简写）。
-- **参考费用估算与自定义/实时单价（`#costStrip` / `#pricingModal`）**：支持 `USD` / `CNY` 切换、按模型家族自定义单价（持久化至 `localStorage`）、缓存节省展示及在线同步公开汇率与参考价。*注：底层 `.db` 未单独落盘 `cache_creation_input_tokens`，费用估算不含显式缓存写入溢价及长上下文阶梯倍率，仅供参考。*
+- **参考费用估算与自定义/实时单价（`#costStrip` / `#pricingModal`）**：支持 `USD` / `CNY` 切换、按模型家族自定义单价（在线模式持久化至 `data/settings.json`，离线回退 `localStorage`）、单行还原与一键恢复默认、缓存节省展示及按需在线同步公开汇率与参考价（默认不静默联网）。*注：底层 `.db` 未单独落盘 `cache_creation_input_tokens`，费用估算不含显式缓存写入溢价及长上下文阶梯倍率，仅供参考。*
 - **KPI 环比徽标（PoP Delta）**：中文红涨绿跌配色；`今天` 及以今天结尾的多日预设自动对齐同期等长日内进度；历史不足两倍跨度时自动隐藏不完整对比。
-- **灵活筛选与三视图明细**：支持 `今天`、滚动 `24h`、`昨天`、`3天`、`7天`、`30天`、`90天`、`全部` 与自定义区间，支持模型与工作区搜索多选、分时/累计趋势切换、独立范围/指标切换的活跃热力图；底部支持 **「会话排行 | 模型汇总 | 工具调用」** 多视图分析与防公式注入的 UTF-8 BOM CSV 导出。
+- **灵活筛选、URL 状态保留与快捷操作**：支持 `今天`、滚动 `24h`、`昨天`、`3天`、`7天`、`30天`、`90天`、`全部` 与自定义区间，支持模型与工作区搜索多选、分时/累计趋势切换、独立范围/指标切换的活跃热力图；筛选条件、当前页签与打开的会话抽屉自动同步到 URL 参数（刷新保留视图），并提供 `/` 聚焦搜索、`r` 增量同步、`[`/`]` 切换时间预设快捷键；底部支持 **「会话排行 | 模型汇总 | 工具汇总」** 三视图分析与防公式注入的 UTF-8 BOM CSV 导出。
 - **子代理归并、上下文占用与下钻抽屉**：主会话排行自动合并真实子代理；抽屉展示当前上下文占用 / `ctx_limit` 占比、峰值、`刚完成压缩` 提示、真实压缩次数与消耗、主会话/子代理占比、工具调用明细、子代理下钻与逐请求 Token/速度图表。
 - **输出速度口径**：原生 `gen_metadata` 取 `first_text_seconds + stream_seconds`（中断/错误、压缩与浏览器子代理不计入速度样本）；长序列分桶速度按加权均值 `Σout / Σdur` 计算。
 
@@ -98,22 +105,24 @@
 - `GET /api/conversations/<conv_id>`：抽屉懒加载（`rollup=1` 主会话归并 / `rollup=0` 子代理下钻）
 - `GET /api/export/conversations.csv`：带 UTF-8 BOM 与 CSV 公式注入防护的筛选导出
 - `GET /api/data`：完整原始 JSON 兼容接口
-- `POST /api/sync`：增量同步（传 `?full=1` 或 `{"full": true}` 触发全量冷扫重建）
-- `GET/POST /api/pricing`：在线同步公开 USD/CNY 汇率与参考模型定价
+- `POST /api/sync`：增量同步（`?full=1` 或 `{"full": true}` 全量冷扫重建；`?offline=0` 仅更新 `dashboard.sqlite`，后台自动同步默认启用）
+- `POST /api/pricing/sync`：在线同步公开 USD/CNY 汇率与参考模型定价
+- `GET/POST /api/settings`：读写本地持久化的价格与偏好配置（`data/settings.json`）
+- `GET /assets/bundle.css` / `/assets/bundle.js`：零构建内存拼包静态资源（按文件 mtime 自动失效，访问 `/?raw=1` 可切回逐文件调试）
 
-安全与性能边界：Windows 启用 `SO_EXCLUSIVEADDRUSE` 防端口双开；严格校验本地 `Host`、`Sec-Fetch-Site`、`Origin`、`64KB` 请求体上限、`10s` 超时与脱敏 `500` 响应；静态资源采用白名单校验禁止越界访问；内置 `gzip`、强 `ETag`/`304`、有界 API LRU 缓存及 `collector/*.py` 原子热重载。
+安全与性能边界：Windows 启用 `SO_EXCLUSIVEADDRUSE` 防端口双开；严格校验本地 `Host`、`Sec-Fetch-Site`、`Origin`、`64KB` 请求体上限、`10s` 超时与脱敏 `500` 响应，全站下发 `CSP`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`；静态资源采用白名单校验禁止越界访问；内置 `gzip`、强 `ETag`/`304`、有界 API LRU 缓存及 `collector/*.py` 原子热重载。
 
 ## 运行测试与检查
 
 项目全部测试同样零外部依赖（CI 会在 Ubuntu 与 Windows 上自动执行）：
 
 ```bash
-# Python 语法检查与单元测试（77 项）
-python -m py_compile collect.py server.py server_api.py server_cache.py server_pricing.py server_reload.py server_support.py collector/*.py tests/*.py
+# Python 语法检查与单元测试
+python -m py_compile collect.py server.py server_core/*.py collector/*.py tests/*.py
 python -m unittest discover -s tests -v
 
-# 前端语法检查与单元测试（33 项，需 Node.js 18+）
-node --check assets/*.js assets/app/*.js
+# 前端语法检查与单元测试（需 Node.js 18+）
+for f in assets/*.js assets/charts/*.js assets/app/*.js; do node --check "$f" || exit 1; done
 node --test tests/test_frontend.mjs tests/test_frontend_ui.mjs
 ```
 
@@ -129,6 +138,7 @@ antigravity-token-dashboard/
 ├── LICENSE                         # MIT 开源协议
 ├── README.md                       # 中文项目文档
 ├── README_EN.md                    # 英文项目文档
+├── docs/screenshots/               # README 演示截图（基于虚拟数据渲染，无隐私泄露）
 ├── refresh.bat                     # Windows 一键探测在线刷新或采集启动脚本
 ├── refresh.sh                      # macOS / Linux 一键探测在线刷新或采集启动脚本
 ├── collect.py                      # 采集 CLI 入口与向后兼容公共门面（委托 collector/）
@@ -145,7 +155,7 @@ antigravity-token-dashboard/
 │   ├── sources.py                  # 单会话提取编排与公共门面
 │   ├── sqlite_utils.py             # 只读 SQLite 重试、fsync 与跨进程文件锁
 │   ├── cache.py                    # 版本化增量缓存与零变更短路
-│   ├── db.py                       # dashboard.sqlite（schema v2）原子构建与元数据读取
+│   ├── db.py                       # dashboard.sqlite（schema v3）原子构建与元数据读取
 │   ├── db_aggregate.py             # 会话树、上下文统计与工作区预聚合
 │   ├── outputs.py                  # 摘要统计、原子 JSON/JS 写出与 CLI 汇总打印
 │   ├── pipeline.py                 # 8 元组组装、子代理归并与 run_collect 编排
@@ -159,18 +169,30 @@ antigravity-token-dashboard/
 │   ├── query_tools.py              # 工具调用统计 SQLite 查询
 │   ├── query_conversations.py      # /api/conversations 真分页与 CSV 防护导出
 │   └── query_detail.py             # 单会话详情抽屉懒加载与子代理归并查询
-├── server.py                       # 本地 HTTP/1.1 入口（路由分发、安全边界与同步接口）
-├── server_api.py                   # SQLite 查询执行与 /api/sync 响应封装
-├── server_cache.py                 # 静态文件缓存、DB 版本缓存与有界 API LRU 缓存
-├── server_pricing.py               # 公开 USD/CNY 汇率与 LLM API 参考单价同步
-├── server_reload.py                # 读写锁与 collector/*.py 隔离原子热重载
-├── server_support.py               # HTTP 内容协商、ETag 与静态白名单解析
-├── index.html                      # 仪表盘主页面（支持在线服务与 file:// 离线打开）
+├── server.py                       # 本地 HTTP/1.1 CLI 启动入口（薄门面，委托 server_core/）
+├── server_core/                    # 本地服务端核心子模块（纯标准库，低耦合高内聚）
+│   ├── __init__.py                 # 包初始化
+│   ├── http_base.py                # SecureHttpHandler：HTTP/1.1 传输、安全头与缓存响应原语
+│   ├── handler.py                  # DashboardHTTPServer 与 DashboardHandler 路由分发
+│   ├── runtime.py                  # CollectRuntime：热重载状态、并发锁与依赖注入容器
+│   ├── api.py                      # SQLite 查询执行与 /api/sync 参数/响应封装
+│   ├── bundle.py                   # 零构建内存 CSS/JS 拼包与模板实时组装
+│   ├── html_assembler.py           # 声明式 HTML 片段组装器（templates/ -> index.html）
+│   ├── cache.py                    # 静态文件缓存、DB 版本缓存与有界 API LRU 缓存
+│   ├── pricing.py                  # 公开 USD/CNY 汇率与参考单价同步（复用前端目录）
+│   ├── reload.py                   # 读写锁与 collector/*.py 隔离原子热重载
+│   ├── settings.py                 # data/settings.json 本地配置校验与原子持久化
+│   └── support.py                  # HTTP 内容协商、ETag 与静态白名单解析
+├── templates/                      # 模块化 HTML 源码（按业务区块高内聚拆分）
+│   ├── shell.html                  # 主页面壳、样式/脚本清单与 @include 插槽
+│   └── partials/                   # 独立区块片段（topbar/empty-state/kpi-cost/trend-models/tools/workspace-heatmap/speed/tables/drawer/modals-nav）
+├── index.html                      # 由 templates/ 组装生成的离线就绪页面（支持直接 file:// 打开）
 ├── assets/
-│   ├── style.css                   # 样式入口（引入 assets/styles/*.css 模块）
+│   ├── theme-init.js               # 首屏无闪烁同步主题初始化脚本（零内联脚本）
+│   ├── style.css                   # 基础样式层（与 assets/styles/*.css 由 index.html 组合加载）
 │   ├── styles/                     # 模块化双主题样式表（tokens/layout/charts/drawer/tools 等）
 │   ├── charts.js                   # SVG 图表核心引擎（调色板、双行格式、比例尺与分桶）
-│   ├── charts-*.js                 # 模块化图表组件（axes/bar-line/cartesian/categorical/donut/hbar/heatmap/hover/line/sparkline/tooltip）
+│   ├── charts/                     # 模块化图表组件（axes/bar-line/cartesian/categorical/donut-legend/hbar/heatmap/hover/line/sparkline/tooltip）
 │   ├── app.js                      # 前端引导入口与事件绑定
 │   └── app/                        # 模块化前端引擎（api-client/data-engine/filters/pricing/render-*/sync/tools 等）
 ├── tests/

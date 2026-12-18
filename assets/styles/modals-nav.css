@@ -435,10 +435,31 @@ html[data-theme="dark"] .pricing-tag.is-custom {
 }
 
 .pricing-disclaimer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   font-size: 11.5px;
   line-height: 1.45;
   color: var(--muted);
   padding: 0 2px;
+}
+
+.pricing-autosync-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--text-2);
+  user-select: none;
+}
+
+.pricing-row-reset {
+  font-size: 11px;
+  padding: 0 2px;
+  flex-shrink: 0;
 }
 
 .pricing-footer {

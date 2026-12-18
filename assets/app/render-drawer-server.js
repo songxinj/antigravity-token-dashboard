@@ -269,6 +269,8 @@
     }
   }
 
+  var drawerReqSeq = 0;
+
   function refreshServerDrawer(opts, focusTarget) {
     var state = App.state;
     var dom = App.dom;
@@ -276,11 +278,20 @@
     if (state.dataMode !== 'server' || !d || !d.convId || !App.ApiClient) return Promise.resolve();
     var targetId = d.convId;
     var targetRollup = d.rollup !== false;
+    var reqSeq = ++drawerReqSeq;
     d.loading = true;
     d.error = '';
     setDrawerLoadingUI(true);
     return App.ApiClient.fetchConversationDetail(targetId, targetRollup, opts).then(function (detail) {
-      if (state.dataMode !== 'server' || !state.drawer || state.drawer.convId !== targetId) return;
+      if (
+        reqSeq !== drawerReqSeq ||
+        state.dataMode !== 'server' ||
+        !state.drawer ||
+        state.drawer.convId !== targetId ||
+        (state.drawer.rollup !== false) !== targetRollup
+      ) {
+        return;
+      }
       setDrawerLoadingUI(false);
       state.drawer.loading = false;
       state.drawer.error = '';
@@ -303,13 +314,25 @@
       }
     }, function (err) {
       if (App.isAbortError && App.isAbortError(err)) return;
+      if (
+        reqSeq !== drawerReqSeq ||
+        !state.drawer ||
+        state.drawer.convId !== targetId ||
+        (state.drawer.rollup !== false) !== targetRollup
+      ) {
+        return;
+      }
       setDrawerLoadingUI(false);
-      if (!state.drawer || state.drawer.convId !== targetId) return;
       if (err && err.status === 404) {
         if (typeof App.closeDrawer === 'function') App.closeDrawer();
         if (typeof App.showToast === 'function') App.showToast('该会话在最新数据中已不存在', true);
         return;
       }
+      if (state.drawer.detail && state.drawer.detail.conv && state.drawer.detail.conv.title) {
+        state.drawer.titleHint = state.drawer.detail.conv.title;
+      }
+      // 清除已过期的旧详情，确保错误提示可见而非静默展示筛选前旧指标
+      state.drawer.detail = null;
       state.drawer.loading = false;
       state.drawer.error = '加载会话详情失败：' + ((err && err.message) || '网络错误');
       if (typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
@@ -336,6 +359,7 @@
     if (typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
     if (dom.drawerBody) dom.drawerBody.scrollTop = 0;
     if (typeof App.syncTableActiveRow === 'function') App.syncTableActiveRow();
+    if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     refreshServerDrawer(null, focusTarget);
   }
 

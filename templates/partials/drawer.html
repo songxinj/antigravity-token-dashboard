@@ -1,0 +1,90 @@
+<div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+<aside class="drawer" id="detailDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true" tabindex="-1" inert>
+  <div class="drawer-header">
+    <div class="drawer-title-group">
+      <button type="button" class="drawer-back" id="drawerBackBtn" hidden>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" /></svg>
+        <span id="drawerBackText">返回主会话</span>
+      </button>
+      <div class="drawer-badges" id="drawerBadges"></div>
+      <h2 class="drawer-title" id="drawerTitle">会话详情</h2>
+    </div>
+    <button type="button" class="drawer-close" id="drawerCloseBtn" aria-label="关闭详情抽屉" title="关闭 (Esc)">
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  </div>
+
+  <div class="drawer-body" id="drawerBody">
+    <div class="drawer-id-bar">
+      <span class="drawer-id-label">会话 ID</span>
+      <code class="drawer-id-code" id="drawerConvId"></code>
+      <button type="button" class="btn btn-xs" id="drawerCopyIdBtn">复制 ID</button>
+    </div>
+
+    <div class="drawer-meta-grid" id="drawerMetaGrid"></div>
+
+    <div class="drawer-stats-grid" id="drawerStatsGrid"></div>
+
+    <div class="drawer-cost-bar" id="drawerCostBar" hidden></div>
+
+    <div class="drawer-ctx-grid" id="drawerCtxGrid" hidden></div>
+
+    <section class="drawer-section" id="drawerSplitSection" hidden>
+      <div class="drawer-section-head">
+        <h3 class="drawer-section-title">主会话 / 子代理 构成</h3>
+        <span class="drawer-section-sub tabular-nums" id="drawerSplitSub"></span>
+      </div>
+      <div class="drawer-split" id="drawerSplit"></div>
+    </section>
+
+    <section class="drawer-section" id="drawerSubSection" hidden>
+      <div class="drawer-section-head">
+        <h3 class="drawer-section-title">子代理明细</h3>
+        <span class="drawer-section-sub tabular-nums" id="drawerSubCount"></span>
+      </div>
+      <div class="drawer-sub-list" id="drawerSubList"></div>
+    </section>
+
+    <section class="drawer-section">
+      <div class="drawer-section-head">
+        <h3 class="drawer-section-title">模型分布</h3>
+        <span class="drawer-section-sub" id="drawerModelSub"></span>
+      </div>
+      <div class="drawer-model-list" id="drawerModelBreakdown"></div>
+    </section>
+
+    <section class="drawer-section" id="drawerToolSection">
+      <div class="drawer-section-head drawer-tool-head">
+        <div class="drawer-tool-title-wrap">
+          <h3 class="drawer-section-title">工具调用分布</h3>
+          <span class="drawer-section-sub tabular-nums" id="drawerToolSub"></span>
+        </div>
+        <div class="segmented segmented-xs" id="drawerToolMetricGroup" role="group" aria-label="会话工具排序指标">
+          <button type="button" class="seg-btn seg-btn-xs active" data-drawer-tool-metric="calls" aria-pressed="true">次数</button>
+          <button type="button" class="seg-btn seg-btn-xs" data-drawer-tool-metric="tokens" aria-pressed="false">Token</button>
+          <button type="button" class="seg-btn seg-btn-xs" data-drawer-tool-metric="dur" aria-pressed="false">耗时</button>
+        </div>
+      </div>
+      <div class="drawer-tool-summary" id="drawerToolSummary" hidden></div>
+      <div class="drawer-model-list" id="drawerToolBreakdown"></div>
+    </section>
+
+    <section class="drawer-section">
+      <div class="drawer-section-head">
+        <h3 class="drawer-section-title">逐请求 Token 分布</h3>
+        <span class="drawer-section-sub tabular-nums" id="drawerChartCount"></span>
+      </div>
+      <div class="drawer-chart-box" id="drawerRequestChart"></div>
+    </section>
+
+    <section class="drawer-section">
+      <div class="drawer-section-head">
+        <h3 class="drawer-section-title">逐请求输出速度</h3>
+        <span class="drawer-section-sub tabular-nums" id="drawerSpeedCount"></span>
+      </div>
+      <div class="drawer-chart-box" id="drawerSpeedChart"></div>
+    </section>
+  </div>
+</aside>
