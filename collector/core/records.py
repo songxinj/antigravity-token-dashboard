@@ -139,14 +139,29 @@ def configure_stdio() -> None:
             pass
 
 
+def safe_print(message: str, *, file: Any = None, flush: bool = False) -> None:
+    """Print `message` safely even on non-UTF-8 (e.g. Windows cp1252) streams or pythonw."""
+    stream = sys.stdout if file is None else file
+    if stream is None:
+        return
+    try:
+        print(message, file=stream, flush=flush)
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "ascii"
+        try:
+            fallback = message.encode(enc, errors="replace").decode(enc, errors="replace")
+            print(fallback, file=stream, flush=flush)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
 def log_stderr(message: str) -> None:
     """Write a diagnostic message to stderr if stderr is available."""
     if sys.stderr is None:
         return
-    try:
-        print(message, file=sys.stderr)
-    except OSError:
-        pass
+    safe_print(message, file=sys.stderr)
 
 
 def max_valid_epoch_sec(now_ts: int | float | None = None) -> int:

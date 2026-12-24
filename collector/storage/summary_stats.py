@@ -17,7 +17,7 @@ from collector.core.constants import (
     REC_OUT,
     UNKNOWN_MODEL,
 )
-from collector.core.records import ModelTotals
+from collector.core.records import ModelTotals, safe_print
 from collector.core.sqlite_io import close_sqlite_quietly, connect_dashboard_ro_with_retry
 
 _UNKNOWN_MODEL_SET = frozenset({UNKNOWN_MODEL, LEGACY_UNRECORDED_MODEL, "unknown"})
@@ -196,22 +196,22 @@ def print_summary(stats: dict[str, Any], db_path: Path | None = None) -> None:
         return
     total_all = stats["total"]
     note = "，无变更跳过重写" if stats.get("unchanged") else ""
-    print(f"数据源根目录: {stats['root']}\n会话数: {stats['conversations']}\n记录数: {stats['records']}\n未记录/未知模型记录数: {stats['unknown_records']}")
-    print(f"增量缓存: 命中 {stats['cache_hits']} / 未命中 {stats['cache_misses']} (总耗时 {stats['elapsed_ms']} ms{note})")
-    print(f"input 合计: {stats['input']:,}\ncache_read 合计: {stats['cache_read']:,}\noutput 合计: {stats['output']:,}\ntotal 合计: {total_all:,}")
-    print(f"速度有效样本: {stats['speed_samples']:,} / {stats['records']:,} ({stats['speed_coverage']:.2f}%)")
-    print(f"加权平均速度: {stats['weighted_speed']:.2f} tok/s\nP50 速度: {stats['p50_speed']:.2f} tok/s\nP90 速度: {stats['p90_speed']:.2f} tok/s\n按 total token 排名前 5 的模型:")
+    safe_print(f"数据源根目录: {stats['root']}\n会话数: {stats['conversations']}\n记录数: {stats['records']}\n未记录/未知模型记录数: {stats['unknown_records']}")
+    safe_print(f"增量缓存: 命中 {stats['cache_hits']} / 未命中 {stats['cache_misses']} (总耗时 {stats['elapsed_ms']} ms{note})")
+    safe_print(f"input 合计: {stats['input']:,}\ncache_read 合计: {stats['cache_read']:,}\noutput 合计: {stats['output']:,}\ntotal 合计: {total_all:,}")
+    safe_print(f"速度有效样本: {stats['speed_samples']:,} / {stats['records']:,} ({stats['speed_coverage']:.2f}%)")
+    safe_print(f"加权平均速度: {stats['weighted_speed']:.2f} tok/s\nP50 速度: {stats['p50_speed']:.2f} tok/s\nP90 速度: {stats['p90_speed']:.2f} tok/s\n按 total token 排名前 5 的模型:")
     top_models = stats["top_models"]
     if not top_models:
-        print("  (无有效模型记录)")
+        safe_print("  (无有效模型记录)")
     else:
         for rank, it in enumerate(top_models, start=1):
             share = (it["total"] / total_all * 100.0) if total_all > 0 else 0.0
-            print(f"  {rank}. {it['model']}: total={it['total']:,} ({share:.2f}%), input={it['input']:,}, cache_read={it['cache_read']:,}, output={it['output']:,}, requests={it['requests']:,}")
+            safe_print(f"  {rank}. {it['model']}: total={it['total']:,} ({share:.2f}%), input={it['input']:,}, cache_read={it['cache_read']:,}, output={it['output']:,}, requests={it['requests']:,}")
     target_db = stats.get("db_path") or (str(db_path) if db_path is not None else "")
     if stats.get("unchanged"):
         if target_db:
-            print(f"数据无变化，保留现有: {target_db}")
+            safe_print(f"数据无变化，保留现有: {target_db}")
         return
     if target_db:
-        print(f"已写出: {target_db}")
+        safe_print(f"已写出: {target_db}")

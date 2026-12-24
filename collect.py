@@ -60,6 +60,7 @@ from collector.models import (  # noqa: F401, E402
     has_valid_tokens,
     log_stderr,
     safe_nonneg_int,
+    safe_print,
 )
 from collector.pipeline import (  # noqa: F401, E402
     percentile_linear,
@@ -148,9 +149,8 @@ def _is_default_cli_root(raw_root: str) -> bool:
 def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     args = parse_args(argv)
-    if sys.stdout is not None:
-        mode_label = "全量扫描" if args.full else "增量扫描"
-        print(f"[信息] 正在扫描本地会话数据（{mode_label}: {args.root}）...", flush=True)
+    mode_label = "全量扫描" if args.full else "增量扫描"
+    safe_print(f"[信息] 正在扫描本地会话数据（{mode_label}: {args.root}）...", flush=True)
     try:
         run_collect(
             root=args.root,
@@ -160,12 +160,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     except FileNotFoundError as exc:
         if getattr(args, "allow_missing_default_root", False) and _is_default_cli_root(args.root):
-            if sys.stdout is not None:
-                print(
-                    "[提示] 暂未检测到本地 Antigravity 会话目录（~/.gemini/antigravity*），"
-                    "跳过初始采集并以空面板模式启动服务。",
-                    flush=True,
-                )
+            safe_print(
+                "[提示] 暂未检测到本地 Antigravity 会话目录（~/.gemini/antigravity*），"
+                "跳过初始采集并以空面板模式启动服务。",
+                flush=True,
+            )
             return 0
         log_stderr(f"[错误] 采集失败: {exc}")
         return 1

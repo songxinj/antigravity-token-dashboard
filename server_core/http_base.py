@@ -41,6 +41,7 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._sent_header_keys: set[str] = set()
+        self._sent_response = False
         super().__init__(*args, **kwargs)
 
     def _sleep_fn(self) -> Callable[[float], None]:
@@ -48,6 +49,7 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
 
     def handle_one_request(self) -> None:
         """Quietly close idle keep-alive / speculative pre-connect sockets on timeout."""
+        self._sent_response = False
         peek = getattr(self.rfile, "peek", None)
         if callable(peek):
             try:
@@ -61,7 +63,35 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
 
     def send_response(self, code: int, message: str | None = None) -> None:
         self._sent_header_keys = set()
+        self._sent_response = True
         super().send_response(code, message)
+
+    def finish(self) -> None:
+        """Flush response and perform bounded RFC 7230 §6.6 half-close drain to avoid TCP RST."""
+        super().finish()
+        if not (self.close_connection and self._sent_response):
+            return
+        sock = getattr(self, "connection", None)
+        if sock is None:
+            return
+        try:
+            sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            return
+        deadline = time.monotonic() + 0.05
+        drained = 0
+        try:
+            while drained < 16384:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                sock.settimeout(remaining)
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                drained += len(chunk)
+        except OSError:
+            pass
 
     def send_header(self, keyword: str, value: str) -> None:
         self._sent_header_keys.add(keyword.lower())
@@ -250,7 +280,14 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
             msg = format % args
         except (TypeError, ValueError):
             msg = str(format)
+        text = f"[server] {self.address_string()} - {msg}"
         try:
-            print(f"[server] {self.address_string()} - {msg}", file=sys.stderr)
+            print(text, file=sys.stderr)
+        except UnicodeEncodeError:
+            enc = getattr(sys.stderr, "encoding", None) or "ascii"
+            try:
+                print(text.encode(enc, errors="replace").decode(enc, errors="replace"), file=sys.stderr)
+            except OSError:
+                pass
         except OSError:
             pass

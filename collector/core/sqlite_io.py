@@ -8,7 +8,7 @@ import sqlite3
 import time
 import urllib.parse
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TypeVar
 
 from collector.core.constants import (
@@ -67,7 +67,7 @@ def _open_and_probe(
         raise
 
 
-def _sqlite_file_uri(resolved: Path) -> str:
+def _sqlite_file_uri(resolved: Path | PureWindowsPath) -> str:
     """Build a SQLite-compatible `file:` URI supporting POSIX, Windows drives, `\\\\?\\`, and UNC shares."""
     raw = str(resolved)
     if os.name == "nt":
@@ -78,7 +78,7 @@ def _sqlite_file_uri(resolved: Path) -> str:
         if raw.startswith("\\\\"):
             unc_posix = raw.lstrip("\\").replace("\\", "/")
             return "file:////" + urllib.parse.quote(unc_posix, safe="/:")
-        return Path(raw).as_uri()
+        return PureWindowsPath(raw).as_uri()
     return resolved.as_uri()
 
 

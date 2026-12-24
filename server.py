@@ -150,25 +150,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _safe_print(message: str, *, file: Any = None, flush: bool = False) -> None:
+    """Write text safely even on non-UTF-8 (e.g. English Windows cp1252) streams."""
+    stream = sys.stdout if file is None else file
+    if stream is None:
+        return
+    try:
+        print(message, file=stream, flush=flush)
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "ascii"
+        try:
+            fallback = message.encode(enc, errors="replace").decode(enc, errors="replace")
+            print(fallback, file=stream, flush=flush)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
 def _handle_startup_sync_error(exc: Exception, args: argparse.Namespace) -> bool:
     """Return True to continue in empty mode, or log error and return False to abort startup."""
     if isinstance(exc, FileNotFoundError) and args.allow_missing_default_root and not args.root:
-        if sys.stdout is not None:
-            print(
-                "[提示] 暂未检测到本地 Antigravity 会话目录（~/.gemini/antigravity*），"
-                "跳过初始采集并以空面板模式启动服务。",
-                flush=True,
-            )
+        _safe_print(
+            "[提示] 暂未检测到本地 Antigravity 会话目录（~/.gemini/antigravity*），"
+            "跳过初始采集并以空面板模式启动服务。",
+            flush=True,
+        )
         return True
-    if sys.stderr is not None:
-        print(f"[错误] 初始采集失败: {exc}", file=sys.stderr)
+    _safe_print(f"[错误] 初始采集失败: {exc}", file=sys.stderr)
     return False
 
 
 def _run_startup_sync(httpd: DashboardHTTPServer, args: argparse.Namespace) -> bool:
     """Execute one in-process incremental sync right after binding the port (avoids a second Python spawn)."""
-    if sys.stdout is not None:
-        print("[信息] 正在执行初始增量同步...", flush=True)
+    _safe_print("[信息] 正在执行初始增量同步...", flush=True)
     collect_kwargs: dict[str, Any] = {
         "root": args.root,
         "out": httpd.out_dir,
@@ -191,12 +206,11 @@ def _run_startup_sync(httpd: DashboardHTTPServer, args: argparse.Namespace) -> b
         )
         httpd.last_sync_elapsed_ms = elapsed_ms
         _RUNTIME.last_sync_elapsed_ms = elapsed_ms
-    if sys.stdout is not None:
-        print(
-            f"[信息] 初始增量同步完成：records={payload['records']}, elapsed={elapsed_ms}ms, "
-            f"cache={payload['cache_hits']}/{payload['cache_misses']}",
-            flush=True,
-        )
+    _safe_print(
+        f"[信息] 初始增量同步完成：records={payload['records']}, elapsed={elapsed_ms}ms, "
+        f"cache={payload['cache_hits']}/{payload['cache_misses']}",
+        flush=True,
+    )
     return True
 
 
@@ -226,8 +240,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     args = parse_args(argv)
     if not (0 <= int(args.port) <= 65535):
-        if sys.stderr is not None:
-            print(f"[错误] 无效端口 {args.port}（允许范围 0-65535）", file=sys.stderr)
+        _safe_print(f"[错误] 无效端口 {args.port}（允许范围 0-65535）", file=sys.stderr)
         return 1
     raw_out = os.path.expanduser(args.out) if (args.out and str(args.out).startswith("~")) else args.out
     out_dir = Path(raw_out).resolve() if raw_out else (BASE_DIR / "data").resolve()
@@ -240,8 +253,7 @@ def main(argv: list[str] | None = None) -> int:
             runtime=_RUNTIME,
         )
     except (OSError, OverflowError, ValueError) as exc:
-        if sys.stderr is not None:
-            print(f"[错误] 无法监听 127.0.0.1:{args.port}（端口可能已被占用）: {exc}", file=sys.stderr)
+        _safe_print(f"[错误] 无法监听 127.0.0.1:{args.port}（端口可能已被占用）: {exc}", file=sys.stderr)
         return 1
 
     if args.sync_on_start and not _run_startup_sync(httpd, args):
@@ -249,9 +261,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    if sys.stdout is not None:
-        print(f"Antigravity Token Dashboard 本地服务已启动: {url}")
-        print("按 Ctrl+C 或关闭窗口停止服务。")
+    _safe_print(f"Antigravity Token Dashboard 本地服务已启动: {url}")
+    _safe_print("按 Ctrl+C 或关闭窗口停止服务。")
     if not args.no_browser:
         timer = threading.Timer(0.25, lambda: _open_browser_quietly(url))
         timer.daemon = True
@@ -259,8 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
-        if sys.stdout is not None:
-            print("\n正在停止本地服务...")
+        _safe_print("\n正在停止本地服务...")
     finally:
         httpd.server_close()
     return 0

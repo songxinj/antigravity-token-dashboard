@@ -226,7 +226,14 @@ class ServerReloadAndAssetsTests(ServerHttpBase):
         with mock.patch("server._get_run_collect", return_value=missing_collect), mock.patch("sys.stdout", io.StringIO()):
             self.assertTrue(server._run_startup_sync(self.httpd, args))
         args_custom = server.parse_args(["--sync-on-start", "--allow-missing-default-root", "--root", "/bad/root"])
-        with mock.patch("server._get_run_collect", return_value=missing_collect), mock.patch("sys.stderr", io.StringIO()):
+        # Verify strict cp1252 stdout/stderr streams (English Windows without PYTHONUTF8) never raise UnicodeEncodeError.
+        cp1252_out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+        cp1252_err = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+        with (
+            mock.patch("server._get_run_collect", return_value=missing_collect),
+            mock.patch("sys.stdout", cp1252_out),
+            mock.patch("sys.stderr", cp1252_err),
+        ):
             self.assertFalse(server._run_startup_sync(self.httpd, args_custom))
 
     def test_static_file_cache_40_files_no_thrash_and_true_lru_eviction(self) -> None:

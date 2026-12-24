@@ -86,8 +86,15 @@ _CACHED_SNAPSHOT: CatalogSnapshot | None = None
 def log_pricing_warning(message: str) -> None:
     if sys.stderr is None:
         return
+    text = f"[pricing] {message}"
     try:
-        print(f"[pricing] {message}", file=sys.stderr)
+        print(text, file=sys.stderr)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stderr, "encoding", None) or "ascii"
+        try:
+            print(text.encode(enc, errors="replace").decode(enc, errors="replace"), file=sys.stderr)
+        except OSError:
+            pass
     except OSError:
         pass
 

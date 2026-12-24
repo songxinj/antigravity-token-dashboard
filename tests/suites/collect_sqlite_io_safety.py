@@ -140,9 +140,11 @@ class SqliteIoSafetyTests(unittest.TestCase):
 
     def test_stage_wal_rejects_torn_wal_snapshot_modified_mid_copy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ro_db = _create_uncheckpointed_wal_pair(Path(tmp))
+            # Resolve upfront so Windows 8.3 short paths (e.g. RUNNER~1) and macOS /var symlinks match `src`.
+            ro_db = _create_uncheckpointed_wal_pair(Path(tmp)).resolve()
             wal_path = Path(f"{ro_db}-wal")
             created_dirs: list[str] = []
+            mutated = {"count": 0}
             real_mkdtemp = tempfile.mkdtemp
             real_copyfile = shutil.copyfile
 
@@ -153,17 +155,19 @@ class SqliteIoSafetyTests(unittest.TestCase):
 
             def tearing_copyfile(src: object, dst: object) -> object:
                 res = real_copyfile(src, dst)
-                if Path(str(src)) == ro_db:
+                if Path(str(src)).resolve() == ro_db:
                     with open(wal_path, "ab") as fh:
                         fh.write(b"\x00" * 64)
+                    mutated["count"] += 1
                 return res
 
             with (
                 mock.patch.object(sqlite_wal_stage.tempfile, "mkdtemp", side_effect=track_mkdtemp),
                 mock.patch.object(sqlite_io.shutil, "copyfile", side_effect=tearing_copyfile),
             ):
-                conn = sqlite_io._try_stage_wal_ro_copy(ro_db.resolve(), timeout=2.0, pragmas=(), probe_sql=None)
+                conn = sqlite_io._try_stage_wal_ro_copy(ro_db, timeout=2.0, pragmas=(), probe_sql=None)
 
+            self.assertEqual(mutated["count"], 1)
             self.assertIsNone(conn)
             self.assertEqual(len(created_dirs), 1)
             self.assertFalse(os.path.exists(created_dirs[0]))

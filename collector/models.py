@@ -116,6 +116,7 @@ from collector.core.records import (
     log_stderr,
     max_valid_epoch_sec,
     safe_nonneg_int,
+    safe_print,
 )
 
 __all__ = [
@@ -228,4 +229,5 @@ __all__ = [
     "max_valid_epoch_sec",
     "normalize_model_name",
     "safe_nonneg_int",
+    "safe_print",
 ]

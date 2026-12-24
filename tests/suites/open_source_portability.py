@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -205,23 +205,22 @@ class OpenSourcePortabilityTests(unittest.TestCase):
 
     def test_windows_extended_paths_unc_sqlite_uri_and_py39_socket_timeouts(self) -> None:
         """_sqlite_file_uri supports \\\\?\\ and 4-slash UNC paths; Python 3.9 socket.timeout maps to 408 / timeout."""
+        # PureWindowsPath works on POSIX and Windows alike; never instantiate Path() while os.name is patched to "nt".
         with mock.patch.object(sqlite_io.os, "name", "nt"):
-            with mock.patch.object(sqlite_io, "Path", Path) if os.name == "nt" else mock.MagicMock():
-                if os.name == "nt":
-                    self.assertEqual(
-                        sqlite_io._sqlite_file_uri(Path(r"\\?\D:\corp\long path\a#1.db")),
-                        "file:///D:/corp/long%20path/a%231.db",
-                    )
-                    self.assertEqual(
-                        sqlite_io._sqlite_file_uri(Path(r"\\?\UNC\wsl.localhost\Ubuntu\home\u\a.db")),
-                        "file:////wsl.localhost/Ubuntu/home/u/a.db",
-                    )
-                    self.assertEqual(
-                        sqlite_io._sqlite_file_uri(Path(r"\\nas\team share\a#1.db")),
-                        "file:////nas/team%20share/a%231.db",
-                    )
+            self.assertEqual(
+                sqlite_io._sqlite_file_uri(PureWindowsPath(r"\\?\D:\corp\long path\a#1.db")),
+                "file:///D:/corp/long%20path/a%231.db",
+            )
+            self.assertEqual(
+                sqlite_io._sqlite_file_uri(PureWindowsPath(r"\\?\UNC\wsl.localhost\Ubuntu\home\u\a.db")),
+                "file:////wsl.localhost/Ubuntu/home/u/a.db",
+            )
+            self.assertEqual(
+                sqlite_io._sqlite_file_uri(PureWindowsPath(r"\\nas\team share\a#1.db")),
+                "file:////nas/team%20share/a%231.db",
+            )
 
-        if os.name == "nt":
+        if sys.platform == "win32":
             with tempfile.TemporaryDirectory() as tmp:
                 db_file = Path(tmp) / "ext_test.sqlite"
                 c = sqlite3.connect(str(db_file))
