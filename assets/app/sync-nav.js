@@ -14,16 +14,14 @@
     if (shouldLock) {
       cancelSmoothScroll();
       var scrollbarW = Math.max(0, window.innerWidth - docEl.clientWidth);
-      if (scrollbarW > 0) {
-        body.style.paddingRight = scrollbarW + 'px';
-      }
+      if (scrollbarW > 0) body.style.paddingRight = scrollbarW + 'px';
       docEl.classList.add('is-overlay-open');
       body.classList.add('is-overlay-open');
-    } else {
-      docEl.classList.remove('is-overlay-open');
-      body.classList.remove('is-overlay-open');
-      body.style.paddingRight = '';
+      return;
     }
+    docEl.classList.remove('is-overlay-open');
+    body.classList.remove('is-overlay-open');
+    body.style.paddingRight = '';
   }
 
   function updateQuickNavIndicator(instant) {
@@ -35,17 +33,12 @@
     var w = activeBtn.offsetWidth;
     if (!(w > 0)) return;
     var ind = dom.quickNavIndicator;
-    if (instant) {
-      ind.classList.add('is-instant');
-    } else {
-      ind.classList.remove('is-instant');
-    }
+    ind.classList.toggle('is-instant', Boolean(instant));
     ind.style.height = '';
     ind.style.width = w + 'px';
     ind.style.transform = 'translate3d(' + x + 'px, 0, 0)';
     ind.style.opacity = '1';
     if (instant) {
-      // 强制下一帧移除 instant 类，确保后续切换恢复丝滑过渡
       requestAnimationFrame(function () {
         if (dom.quickNavIndicator) dom.quickNavIndicator.classList.remove('is-instant');
       });
@@ -73,7 +66,6 @@
       return;
     }
 
-    // 主动点击底部导览条时始终执行轻柔缓慢滚动（620–980ms，不因 Windows 系统动画开关而瞬间跳变）
     var duration = Math.round(Math.min(980, Math.max(620, 480 + Math.abs(dist) * 0.25)));
     state.qnavLockUntil = Date.now() + duration + 140;
     var startTime = null;
@@ -83,12 +75,9 @@
         ? now
         : ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
       if (startTime === null) startTime = curTime;
-      var elapsed = Math.max(0, curTime - startTime);
-      var t = Math.min(1, elapsed / duration);
-      // easeInOutCubic：轻柔起步、平稳滑行、缓慢落停
+      var t = Math.min(1, Math.max(0, curTime - startTime) / duration);
       var eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-      var nextY = Math.round(startY + dist * eased);
-      window.scrollTo({ top: nextY, left: 0, behavior: 'auto' });
+      window.scrollTo({ top: Math.round(startY + dist * eased), left: 0, behavior: 'auto' });
       if (t < 1) {
         state.qnavAnimRafId = requestAnimationFrame(step);
       } else {
@@ -110,30 +99,24 @@
     dom.quickNavDock.setAttribute('aria-hidden', (!hasData || obscured) ? 'true' : 'false');
     if (obscured) {
       dom.quickNavDock.setAttribute('inert', '');
-    } else {
-      dom.quickNavDock.removeAttribute('inert');
-      if (hasData) {
-        requestAnimationFrame(function () {
-          updateQuickNavIndicator(true);
-        });
-      }
+      return;
+    }
+    dom.quickNavDock.removeAttribute('inert');
+    if (hasData) {
+      requestAnimationFrame(function () { updateQuickNavIndicator(true); });
     }
   }
 
   function setActiveQuickNav(targetId, instant) {
     if (!dom.quickNavButtons || !dom.quickNavButtons.length) return;
-    // 早退：滚动帧未跨区时不重复写入按钮属性与读取 offsetLeft/offsetWidth，消除高频强制同步回流
     if (state.qnavActiveId === targetId && !instant) return;
     state.qnavActiveId = targetId;
     for (var i = 0; i < dom.quickNavButtons.length; i++) {
       var btn = dom.quickNavButtons[i];
       var on = btn.getAttribute('data-nav-target') === targetId;
       btn.classList.toggle('is-active', on);
-      if (on) {
-        btn.setAttribute('aria-current', 'location');
-      } else {
-        btn.removeAttribute('aria-current');
-      }
+      if (on) btn.setAttribute('aria-current', 'location');
+      else btn.removeAttribute('aria-current');
     }
     updateQuickNavIndicator(Boolean(instant));
   }
@@ -144,8 +127,7 @@
 
     var scrollY = window.scrollY || window.pageYOffset || 0;
     var docEl = document.documentElement;
-    var atBottom = scrollY > 40 && (window.innerHeight + scrollY >= docEl.scrollHeight - 24);
-    if (atBottom) {
+    if (scrollY > 40 && (window.innerHeight + scrollY >= docEl.scrollHeight - 24)) {
       setActiveQuickNav('tableSection');
       return;
     }
@@ -159,8 +141,7 @@
     var active = sections[0] || 'kpiGrid';
     for (var i = 0; i < sections.length; i++) {
       var el = document.getElementById(sections[i]);
-      if (!el || el.hidden) continue;
-      if (el.getBoundingClientRect().top <= anchorY) {
+      if (el && !el.hidden && el.getBoundingClientRect().top <= anchorY) {
         active = sections[i];
       }
     }
@@ -176,16 +157,12 @@
     }
     var el = document.getElementById(targetId);
     if (el) {
-      var rect = el.getBoundingClientRect();
       var curY = window.scrollY || window.pageYOffset || 0;
-      smoothScrollToY(rect.top + curY - 16);
+      smoothScrollToY(el.getBoundingClientRect().top + curY - 16);
     }
   }
 
-  function bindQuickNav() {
-    if (!dom.quickNavDock) return;
-
-    // 用户手动滚轮 / 触控 / 拖拽滚动条 / 翻页键时立即中断程序滚动，绝不和用户抢控制权
+  function bindManualScrollInterrupt() {
     function abortOnManualInput() {
       if (!state.qnavAnimRafId) return;
       cancelSmoothScroll();
@@ -205,22 +182,23 @@
         abortOnManualInput();
       }
     });
+  }
+
+  function bindQuickNav() {
+    if (!dom.quickNavDock) return;
+    bindManualScrollInterrupt();
 
     dom.quickNavDock.addEventListener('click', function (e) {
-      var topBtn = e.target.closest('#quickNavTopBtn');
-      if (topBtn) {
+      if (e.target.closest('#quickNavTopBtn')) {
         scrollToSection('kpiGrid');
         return;
       }
       var btn = e.target.closest('.qnav-btn[data-nav-target]');
-      if (!btn) return;
-      scrollToSection(btn.getAttribute('data-nav-target'));
+      if (btn) scrollToSection(btn.getAttribute('data-nav-target'));
     });
 
     if (dom.kpiCardSpeed) {
-      dom.kpiCardSpeed.addEventListener('click', function () {
-        scrollToSection('speedSection');
-      });
+      dom.kpiCardSpeed.addEventListener('click', function () { scrollToSection('speedSection'); });
       dom.kpiCardSpeed.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

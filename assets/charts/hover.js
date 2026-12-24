@@ -16,8 +16,19 @@
   var nowMs = H.nowMs;
   var rectsEqual = H.rectsEqual;
 
-  // Element-level hover (donut slices/legend, hBar rows). Registers as the active hover owner so that
-  // scroll / resize / hide also resets the visual highlight, not just the tooltip.
+  function bindSvgRootLeave(svg) {
+    if (!svg || svg._agyLeaveBound) return;
+    svg._agyLeaveBound = true;
+    svg.addEventListener('pointerleave', function () {
+      var owner = getActiveHoverOwner();
+      if (owner && typeof svg.contains === 'function' && svg.contains(owner)) {
+        invokeActiveHoverReset();
+      } else {
+        hideTooltip();
+      }
+    });
+  }
+
   function bindHover(target, svg, tokens, onEnter, buildTip, onLeave, cursor) {
     ensureGlobalListeners();
     target.style.cursor = cursor || 'pointer';
@@ -31,33 +42,19 @@
       hideTooltip();
     }
     target.addEventListener('pointerenter', function (e) {
-      if (getActiveHoverOwner() && getActiveHoverOwner() !== target) {
-        invokeActiveHoverReset();
-      }
+      if (getActiveHoverOwner() && getActiveHoverOwner() !== target) invokeActiveHoverReset();
       hovering = true;
       setActiveHover(target, reset);
       if (onEnter) onEnter();
       showTooltip(e, tokens, buildTip);
     });
     target.addEventListener('pointermove', function (e) {
-      if (!hovering) return;
-      positionTooltip(e.clientX, e.clientY);
+      if (hovering) positionTooltip(e.clientX, e.clientY);
     });
     target.addEventListener('pointerleave', reset);
-    if (svg && !svg._agyLeaveBound) {
-      svg._agyLeaveBound = true;
-      svg.addEventListener('pointerleave', function () {
-        var owner = getActiveHoverOwner();
-        if (owner && typeof svg.contains === 'function' && svg.contains(owner)) {
-          invokeActiveHoverReset();
-        } else {
-          hideTooltip();
-        }
-      });
-    }
+    bindSvgRootLeave(svg);
   }
 
-  // Make an SVG element behave like a button (click + Enter/Space). focusable=false keeps it out of Tab order.
   function makeClickable(target, onActivate, ariaLabel, pressed, focusable) {
     target.style.cursor = 'pointer';
     if (focusable !== false) {
@@ -66,9 +63,7 @@
       if (ariaLabel) target.setAttribute('aria-label', ariaLabel);
       target.setAttribute('aria-pressed', pressed ? 'true' : 'false');
     }
-    target.addEventListener('click', function (e) {
-      onActivate(e);
-    });
+    target.addEventListener('click', function (e) { onActivate(e); });
     target.addEventListener('keydown', function (e) {
       var k = e.key;
       if (k === 'Enter' || k === ' ' || k === 'Spacebar') {
@@ -82,112 +77,93 @@
     return Boolean(opts) && opts.activeKey !== undefined && opts.activeKey !== null && opts.activeKey !== '';
   }
 
-  // Single SVG-level pointer delegation for bar, stackedBar, line, sparkline, heatmap
+  function createSvgRectTracker(svg) {
+    var state = { rect: null, epoch: -1, stable: false, lastReadTs: 0 };
+    return {
+      prime: function () {
+        state.rect = svg.getBoundingClientRect();
+        state.epoch = getRectEpoch();
+        state.stable = false;
+        state.lastReadTs = nowMs();
+      },
+      clear: function () {
+        state.rect = null;
+        state.epoch = -1;
+        state.stable = false;
+      },
+      ensure: function () {
+        var curEpoch = getRectEpoch();
+        if (!state.rect || state.epoch !== curEpoch) {
+          this.prime();
+          return state.rect;
+        }
+        if (!state.stable && nowMs() - state.lastReadTs >= 16) {
+          var fresh = svg.getBoundingClientRect();
+          state.lastReadTs = nowMs();
+          if (rectsEqual(state.rect, fresh)) state.stable = true;
+          else state.rect = fresh;
+        }
+        return state.rect;
+      }
+    };
+  }
+
+  function projectPointerToSvg(e, rect, vbW, vbH) {
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+    var scale = Math.min(rect.width / vbW, rect.height / vbH);
+    if (!(scale > 0)) return null;
+    return {
+      x: (e.clientX - rect.left - (rect.width - vbW * scale) / 2) / scale,
+      y: (e.clientY - rect.top - (rect.height - vbH * scale) / 2) / scale
+    };
+  }
+
   function attachPlotHover(svg, vbW, vbH, getIndexAt, onActiveChange, buildTipForIndex, tokens) {
     ensureGlobalListeners();
-    var svgRect = null;
-    var svgRectEpoch = -1;
-    var rectStable = false;
-    var lastRectReadTs = 0;
+    var tracker = createSvgRectTracker(svg);
     var activeIdx = -1;
     var cursorActive = false;
 
-    function ensureRect() {
-      var curEpoch = getRectEpoch();
-      if (!svgRect || svgRectEpoch !== curEpoch) {
-        svgRect = svg.getBoundingClientRect();
-        svgRectEpoch = curEpoch;
-        rectStable = false;
-        lastRectReadTs = nowMs();
-        return svgRect;
-      }
-      // Refresh rect across frames until position stabilizes (e.g., during the 240ms drawer slide transition)
-      if (!rectStable) {
-        var now = nowMs();
-        if (now - lastRectReadTs >= 16) {
-          var fresh = svg.getBoundingClientRect();
-          lastRectReadTs = now;
-          if (rectsEqual(svgRect, fresh)) {
-            rectStable = true;
-          } else {
-            svgRect = fresh;
-          }
-        }
-      }
-      return svgRect;
-    }
-
-    function reset() {
-      svgRect = null;
-      svgRectEpoch = -1;
-      rectStable = false;
+    function clearActivePlotItem() {
       if (activeIdx !== -1) {
         var prev = activeIdx;
         activeIdx = -1;
         onActiveChange(-1, prev);
       }
-      if (cursorActive) {
-        cursorActive = false;
-        svg.style.cursor = '';
-      }
+      if (cursorActive) { cursorActive = false; svg.style.cursor = ''; }
+    }
+
+    function reset() {
+      tracker.clear();
+      clearActivePlotItem();
       clearActiveHoverIfOwner(svg);
       hideTooltip();
     }
 
     function handleMove(e) {
-      var rect = ensureRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
-
-      var scale = Math.min(rect.width / vbW, rect.height / vbH);
-      if (!(scale > 0)) return;
-      var offsetX = (rect.width - vbW * scale) / 2;
-      var offsetY = (rect.height - vbH * scale) / 2;
-      var svgX = (e.clientX - rect.left - offsetX) / scale;
-      var svgY = (e.clientY - rect.top - offsetY) / scale;
-
-      var idx = getIndexAt(svgX, svgY);
+      var pt = projectPointerToSvg(e, tracker.ensure(), vbW, vbH);
+      if (!pt) return;
+      var idx = getIndexAt(pt.x, pt.y);
       if (idx < 0) {
-        if (activeIdx !== -1) {
-          var prev = activeIdx;
-          activeIdx = -1;
-          onActiveChange(-1, prev);
-          hideTooltip();
-        }
-        if (cursorActive) {
-          cursorActive = false;
-          svg.style.cursor = '';
-        }
+        if (activeIdx !== -1) hideTooltip();
+        clearActivePlotItem();
         return;
       }
-
-      if (!cursorActive) {
-        cursorActive = true;
-        svg.style.cursor = 'pointer';
-      }
-      if (getActiveHoverOwner() && getActiveHoverOwner() !== svg) {
-        invokeActiveHoverReset();
-      }
+      if (!cursorActive) { cursorActive = true; svg.style.cursor = 'pointer'; }
+      if (getActiveHoverOwner() && getActiveHoverOwner() !== svg) invokeActiveHoverReset();
       setActiveHover(svg, reset);
 
       if (idx !== activeIdx) {
         var oldIdx = activeIdx;
         activeIdx = idx;
         onActiveChange(idx, oldIdx);
-        showTooltip(e, tokens, function (tip) {
-          buildTipForIndex(tip, idx);
-        });
+        showTooltip(e, tokens, function (tip) { buildTipForIndex(tip, idx); });
       } else {
         positionTooltip(e.clientX, e.clientY);
       }
     }
 
-    svg.addEventListener('pointerenter', function (e) {
-      svgRect = svg.getBoundingClientRect();
-      svgRectEpoch = getRectEpoch();
-      rectStable = false;
-      lastRectReadTs = nowMs();
-      handleMove(e);
-    });
+    svg.addEventListener('pointerenter', function (e) { tracker.prime(); handleMove(e); });
     svg.addEventListener('pointermove', handleMove);
     svg.addEventListener('pointerleave', reset);
   }

@@ -1,0 +1,226 @@
+/* ==========================================================================
+   同步分体按钮、同步方式菜单与自动同步弹层
+   ========================================================================== */
+.split-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.split-btn-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.split-btn-caret {
+  width: 28px;
+  padding: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  background: var(--accent-strong);
+  border-left: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.split-btn-caret:hover {
+  background: var(--accent-strong);
+  border-left-color: rgba(255, 255, 255, 0.35);
+}
+
+.split-btn.open .split-btn-caret svg { transform: rotate(180deg); }
+.split-btn-caret svg { transition: transform 0.15s ease; }
+
+.sync-icon {
+  flex-shrink: 0;
+  transform-origin: center;
+}
+
+.btn.is-syncing {
+  opacity: 0.85;
+  cursor: wait;
+}
+
+/* 仅在同步中提升合成层并执行纯 transform 旋转，空闲态零 GPU 图层开销 */
+.btn.is-syncing .sync-icon {
+  will-change: transform;
+  animation: spin360 0.85s linear infinite;
+}
+
+@keyframes spin360 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.sync-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 276px;
+  max-width: calc(100vw - 24px);
+  z-index: 96;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popoverSlideIn 0.14s ease both;
+}
+
+.sync-menu[hidden] { display: none; }
+
+.sync-menu-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sync-menu-item:hover,
+.sync-menu-item:focus-visible {
+  background: var(--row-hover);
+  outline: none;
+}
+
+.sync-menu-item:focus-visible { box-shadow: inset 0 0 0 1.5px var(--focus); }
+
+.sync-menu-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sync-menu-tag {
+  padding: 0 6px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.sync-menu-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.auto-sync-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.auto-sync-btn { gap: 6px; padding: 0 10px; }
+
+.auto-sync-btn .auto-sync-dot {
+  display: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--c-requests);
+  box-shadow: 0 0 0 2px rgba(53, 210, 152, 0.26);
+  flex-shrink: 0;
+}
+
+.auto-sync-btn .auto-sync-icon { color: var(--muted); flex-shrink: 0; }
+
+.auto-sync-btn.is-active {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+html[data-theme="dark"] .auto-sync-btn.is-active { color: var(--text); }
+.auto-sync-btn.is-active .auto-sync-dot { display: inline-block; }
+.auto-sync-btn.is-active .auto-sync-icon { display: none; }
+.auto-sync-wrap.open .chevron { transform: rotate(180deg); }
+
+.auto-sync-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 206px;
+  max-width: calc(100vw - 24px);
+  z-index: 96;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: popoverSlideIn 0.14s ease both;
+}
+
+.auto-sync-menu[hidden] { display: none; }
+
+.auto-sync-menu-head {
+  padding: 4px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.auto-sync-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.auto-sync-item:hover,
+.auto-sync-item:focus-visible {
+  background: var(--row-hover);
+  outline: none;
+}
+
+.auto-sync-item:focus-visible { box-shadow: inset 0 0 0 1.5px var(--focus); }
+
+.auto-sync-item.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+html[data-theme="dark"] .auto-sync-item.is-selected { color: var(--text); }
+
+.auto-sync-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  opacity: 0;
+  flex-shrink: 0;
+}
+
+.auto-sync-item.is-selected .auto-sync-check { opacity: 1; }
+
+.auto-sync-hint {
+  margin-top: 4px;
+  padding: 6px 10px 3px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.auto-sync-hint[hidden] { display: none; }

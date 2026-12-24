@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import time
 import traceback
@@ -116,6 +117,22 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _validate_post_content_type(self) -> bool:
+        """Require `Content-Type: application/json` when both `Origin` and `Sec-Fetch-Site` are absent."""
+        has_origin = bool((self.headers.get("Origin") or "").strip())
+        has_sfs = bool((self.headers.get("Sec-Fetch-Site") or "").strip())
+        if has_origin or has_sfs:
+            return True
+        if sapi.is_json_content_type(self.headers.get("Content-Type")):
+            return True
+        self.close_connection = True
+        self._send_json(
+            415,
+            {"ok": False, "error": "缺少 Origin 或 Sec-Fetch-Site 时必须指定 Content-Type: application/json"},
+            extra_headers={"Connection": "close"},
+        )
+        return False
+
     def _read_body(self) -> tuple[bool, bytes]:
         """Safely read a small request body up to `max_body_bytes`; reject truncated bodies with 400."""
         status, err_msg, data = sapi.read_bounded_request_body(
@@ -131,6 +148,17 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
             self._send_json(status, {"ok": False, "error": err_msg}, extra_headers={"Connection": "close"})
         return False, b""
 
+    def _read_post_body_guarded(self) -> tuple[bool, bytes]:
+        """Validate CSRF origin headers, read bounded POST body, and enforce JSON Content-Type fallback."""
+        if not self._validate_sync_origin():
+            return False, b""
+        body_ok, body_bytes = self._read_body()
+        if not body_ok:
+            return False, b""
+        if not self._validate_post_content_type():
+            return False, b""
+        return True, body_bytes
+
     def _send_empty(self, status: int, extra_headers: dict[str, str] | None = None) -> None:
         try:
             self.send_response(status)
@@ -138,7 +166,7 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
                 for k, v in extra_headers.items():
                     self.send_header(k, v)
             self.end_headers()
-        except TimeoutError as exc:
+        except (TimeoutError, socket.timeout) as exc:
             self.log_error("Request timed out while writing response: %r", exc)
             self.close_connection = True
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
@@ -162,7 +190,7 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
             self.end_headers()
             if not head_only and body:
                 self.wfile.write(body)
-        except TimeoutError as exc:
+        except (TimeoutError, socket.timeout) as exc:
             self.log_error("Request timed out while writing response: %r", exc)
             self.close_connection = True
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
@@ -220,9 +248,9 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
             return
         try:
             msg = format % args
-        except Exception:
+        except (TypeError, ValueError):
             msg = str(format)
         try:
             print(f"[server] {self.address_string()} - {msg}", file=sys.stderr)
-        except Exception:
+        except OSError:
             pass

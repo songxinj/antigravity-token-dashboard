@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
 """Read-only Antigravity token usage collector CLI & public compatibility facade.
 
-Delegates core implementation to the modular `collector/` package:
-  - `collector.models`:       constants, NamedTuples, timestamp bounds & model normalization
-  - `collector.proto`:        strict single-pass signed-int64-safe Protobuf wire parser
-  - `collector.sqlite_utils`: shared read-only SQLite retries, fsync & cross-process file lock
-  - `collector.metadata`:     workspace URI parsing, disambiguation, summaries DB & subagents
-  - `collector.discovery`:    live os.stat() discovery for DBs, transcripts & Swarm titles
-  - `collector.transcript`:   streaming JSONL checkpoint scanner & rewind-safe fallback
-  - `collector.native_db`:    native SQLite reader (steps 14/15/23/85) & compaction dedup
-  - `collector.sources`:      per-conversation extraction orchestrator
-  - `collector.cache`:        versioned compact incremental cache & fast-path
-  - `collector.db_aggregate`: conversation tree, D1/D2/D3/D7 context & workspace aggregation
-  - `collector.db`:           atomic SQLite3 schema v3 builder (`data/dashboard.sqlite`)
-  - `collector.outputs`:      summary stats & atomic JSON/JS output writers
-  - `collector.pipeline`:     payload assembly & locked atomic `run_collect`
-  - `collector.query`:        read-only SQLite3 query engine (overview, pagination, drawer, CSV)
+Delegates core implementation to the modular `collector/` subpackages:
+  - `collector.core`:    constants, records, model normalization, Protobuf & SQLite RO I/O
+  - `collector.ingest`:  live discovery, metadata, native SQLite steps, transcript & cache
+  - `collector.storage`: atomic snapshot publication, tree/context stats & SQLite v3 builder
+  - `collector.queries`: read-only SQLite3 query engine (overview, pagination, drawer, CSV)
+  - `collector/*.py`:    backward-compatible module facades
 """
 
 from __future__ import annotations
@@ -71,7 +62,6 @@ from collector.models import (  # noqa: F401, E402
     safe_nonneg_int,
 )
 from collector.pipeline import (  # noqa: F401, E402
-    _escape_json_for_js,
     percentile_linear,
     run_collect,
 )
@@ -82,6 +72,7 @@ from collector.proto import (  # noqa: F401, E402
     to_signed_int64,
 )
 from collector.query import (  # noqa: F401, E402
+    normalize_http_query_params,
     query_conversations,
     query_overview,
 )
@@ -118,7 +109,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--out",
         default=default_out,
-        help=f"Output directory for data.js and data.json (default: {default_out})",
+        help=f"Output directory for dashboard.sqlite and incremental cache (default: {default_out})",
     )
     parser.add_argument(
         "--full",
@@ -128,26 +119,56 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Force a full cold scan ignoring existing incremental cache (and refresh cache).",
     )
     parser.add_argument(
-        "--no-offline",
-        "--sqlite-only",
-        dest="no_offline",
+        "--allow-missing-default-root",
+        dest="allow_missing_default_root",
         action="store_true",
-        help="Skip writing offline data.js / data.json bundles and only update dashboard.sqlite.",
+        help=argparse.SUPPRESS,
     )
     return parser.parse_args(argv)
+
+
+def _expand_tilde_safe(raw: str | Path) -> Path:
+    text = os.fspath(raw)
+    if not text.startswith("~"):
+        return Path(text)
+    return Path(os.path.expanduser(text))
+
+
+def _is_default_cli_root(raw_root: str) -> bool:
+    given_exp = _expand_tilde_safe(raw_root)
+    default_exp = _expand_tilde_safe("~/.gemini/antigravity")
+    if str(given_exp).startswith("~") or str(default_exp).startswith("~"):
+        return os.path.normcase(str(given_exp)) == os.path.normcase(str(default_exp))
+    try:
+        return os.path.normcase(str(given_exp.resolve())) == os.path.normcase(str(default_exp.resolve()))
+    except (OSError, RuntimeError):
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     args = parse_args(argv)
+    if sys.stdout is not None:
+        mode_label = "全量扫描" if args.full else "增量扫描"
+        print(f"[信息] 正在扫描本地会话数据（{mode_label}: {args.root}）...", flush=True)
     try:
         run_collect(
             root=args.root,
             out=args.out,
             verbose=True,
             use_cache=not args.full,
-            write_offline=not args.no_offline,
         )
+    except FileNotFoundError as exc:
+        if getattr(args, "allow_missing_default_root", False) and _is_default_cli_root(args.root):
+            if sys.stdout is not None:
+                print(
+                    "[提示] 暂未检测到本地 Antigravity 会话目录（~/.gemini/antigravity*），"
+                    "跳过初始采集并以空面板模式启动服务。",
+                    flush=True,
+                )
+            return 0
+        log_stderr(f"[错误] 采集失败: {exc}")
+        return 1
     except Exception as exc:
         log_stderr(f"[错误] 采集失败: {exc}")
         return 1

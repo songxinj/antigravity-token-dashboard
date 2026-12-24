@@ -9,11 +9,15 @@
   <link rel="stylesheet" href="assets/styles/tokens.css" />
   <link rel="stylesheet" href="assets/style.css" />
   <link rel="stylesheet" href="assets/styles/header.css" />
+  <link rel="stylesheet" href="assets/styles/header-sync.css" />
   <link rel="stylesheet" href="assets/styles/header-filters.css" />
+  <link rel="stylesheet" href="assets/styles/calendar.css" />
   <link rel="stylesheet" href="assets/styles/dropdowns.css" />
   <link rel="stylesheet" href="assets/styles/kpi-cost.css" />
+  <link rel="stylesheet" href="assets/styles/cost-strip.css" />
   <link rel="stylesheet" href="assets/styles/kpi-bento.css" />
   <link rel="stylesheet" href="assets/styles/charts.css" />
+  <link rel="stylesheet" href="assets/styles/heatmap.css" />
   <link rel="stylesheet" href="assets/styles/tools.css" />
   <link rel="stylesheet" href="assets/styles/tools-board.css" />
   <link rel="stylesheet" href="assets/styles/speed.css" />
@@ -23,6 +27,7 @@
   <link rel="stylesheet" href="assets/styles/drawer-context.css" />
   <link rel="stylesheet" href="assets/styles/drawer-details.css" />
   <link rel="stylesheet" href="assets/styles/modals-nav.css" />
+  <link rel="stylesheet" href="assets/styles/pricing-modal.css" />
   <link rel="stylesheet" href="assets/styles/nav-responsive.css" />
   <link rel="stylesheet" href="assets/styles/layout.css" />
 </head>
@@ -52,54 +57,72 @@
   <!-- @include partials/modals-nav.html -->
 
   <script defer src="assets/charts.js"></script>
+  <script defer src="assets/charts/theme-scales.js"></script>
   <script defer src="assets/charts/axes.js"></script>
+  <script defer src="assets/charts/tooltip-format.js"></script>
   <script defer src="assets/charts/tooltip.js"></script>
   <script defer src="assets/charts/hover.js"></script>
+  <script defer src="assets/charts/stacked-helpers.js"></script>
   <script defer src="assets/charts/cartesian.js"></script>
   <script defer src="assets/charts/sparkline.js"></script>
   <script defer src="assets/charts/bar-line.js"></script>
   <script defer src="assets/charts/line.js"></script>
+  <script defer src="assets/charts/donut-geometry.js"></script>
   <script defer src="assets/charts/donut-legend.js"></script>
   <script defer src="assets/charts/categorical.js"></script>
   <script defer src="assets/charts/heatmap.js"></script>
+  <script defer src="assets/charts/heatmap-single.js"></script>
+  <script defer src="assets/charts/hbar-rows.js"></script>
   <script defer src="assets/charts/hbar.js"></script>
   <script defer src="assets/app/state.js"></script>
   <script defer src="assets/app/formatters.js"></script>
   <script defer src="assets/app/ui-utils.js"></script>
   <script defer src="assets/app/pricing-catalog.js"></script>
+  <script defer src="assets/app/pricing/engine.js"></script>
   <script defer src="assets/app/pricing.js"></script>
   <script defer src="assets/app/pricing-sync-client.js"></script>
+  <script defer src="assets/app/pricing/modal-table.js"></script>
   <script defer src="assets/app/pricing-modal.js"></script>
+  <script defer src="assets/app/data/api-urls.js"></script>
   <script defer src="assets/app/api-client.js"></script>
   <script defer src="assets/app/timelines.js"></script>
-  <script defer src="assets/app/tools-analytics.js"></script>
-  <script defer src="assets/app/client-aggregator.js"></script>
-  <script defer src="assets/app/conv-tree.js"></script>
+  <script defer src="assets/app/data/tools-catalog.js"></script>
+  <script defer src="assets/app/data/heatmap-agg.js"></script>
   <script defer src="assets/app/data-engine.js"></script>
   <script defer src="assets/app/server-overview-adapter.js"></script>
+  <script defer src="assets/app/sync/version-guard.js"></script>
   <script defer src="assets/app/server-adapter.js"></script>
+  <script defer src="assets/app/filters/calendar.js"></script>
   <script defer src="assets/app/filters-date.js"></script>
   <script defer src="assets/app/filters-popovers.js"></script>
+  <script defer src="assets/app/filters/multiselect-view.js"></script>
   <script defer src="assets/app/filters.js"></script>
   <script defer src="assets/app/render-kpi-cost.js"></script>
+  <script defer src="assets/app/views/cost-strip.js"></script>
   <script defer src="assets/app/render-speed.js"></script>
   <script defer src="assets/app/overview-data.js"></script>
+  <script defer src="assets/app/views/heatmap-card.js"></script>
   <script defer src="assets/app/render-overview.js"></script>
   <script defer src="assets/app/render-tools.js"></script>
   <script defer src="assets/app/render-tools-board.js"></script>
   <script defer src="assets/app/render-tools-overview.js"></script>
   <script defer src="assets/app/table-export.js"></script>
+  <script defer src="assets/app/table/pagination.js"></script>
   <script defer src="assets/app/render-table-drawer.js"></script>
   <script defer src="assets/app/table-controls.js"></script>
   <script defer src="assets/app/render-model-table.js"></script>
-  <script defer src="assets/app/drawer-view-model.js"></script>
+  <script defer src="assets/app/drawer/context-vm.js"></script>
+  <script defer src="assets/app/drawer/sections-html.js"></script>
   <script defer src="assets/app/render-drawer-server.js"></script>
   <script defer src="assets/app/render-drawer.js"></script>
   <script defer src="assets/app/render-drawer-charts.js"></script>
   <script defer src="assets/app/sync-nav.js"></script>
   <script defer src="assets/app/sync-scheduler.js"></script>
+  <script defer src="assets/app/sync/bootstrap.js"></script>
   <script defer src="assets/app/sync.js"></script>
+  <script defer src="assets/app/sync/controls.js"></script>
   <script defer src="assets/app/url-state.js"></script>
+  <script defer src="assets/app/core/url-shortcuts.js"></script>
   <script defer src="assets/app.js"></script>
 </body>
 </html>

@@ -1,14 +1,12 @@
 """Zero-dependency declarative HTML template assembler for Antigravity Token Dashboard.
 
 Composes `templates/shell.html` and `<!-- @include partials/*.html -->` fragments into
-the complete dashboard HTML. Used live by `server_core.bundle` (with mtime caching) and
-via CLI (`python -m server_core.html_assembler`) to materialize the offline `index.html`.
+the complete dashboard HTML live in memory for `server_core.bundle` (with mtime caching).
 """
 
 from __future__ import annotations
 
 import re
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,7 +16,6 @@ from server_core.cache import read_file_bytes_and_stat_with_retry
 TEMPLATES_DIRNAME = "templates"
 SHELL_REL_PATH = "templates/shell.html"
 _INCLUDE_RE = re.compile(r"^([ \t]*)<!--\s*@include\s+([A-Za-z0-9_./-]+)\s*-->[ \t]*\r?$")
-_GENERATED_BANNER = "<!-- Generated from templates/shell.html & templates/partials/*.html; run `python -m server_core.html_assembler` after editing templates. -->\n"
 
 
 def _resolve_template_path(templates_root: Path, rel_inc: str) -> Path:
@@ -90,7 +87,6 @@ def has_modular_templates(base_dir: Path) -> bool:
 def assemble_html_with_stats(
     base_dir: Path,
     *,
-    include_banner: bool = True,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[str, tuple[tuple[str, int, int], ...]]:
     """Assemble full HTML text and atomic `(rel_path, mtime_ns, size)` tuples from open fds."""
@@ -110,49 +106,14 @@ def assemble_html_with_stats(
         used_set=set(),
         sleep_fn=sleep_fn,
     )
-    if include_banner and html.startswith("<!DOCTYPE html>\n"):
-        html = "<!DOCTYPE html>\n" + _GENERATED_BANNER + html[len("<!DOCTYPE html>\n") :]
     return html, tuple(used_stats)
 
 
 def assemble_html(
     base_dir: Path,
     *,
-    include_banner: bool = True,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[str, tuple[str, ...]]:
     """Assemble full HTML text from `templates/shell.html` and return `(html_text, source_rel_paths)`."""
-    html, used_stats = assemble_html_with_stats(base_dir, include_banner=include_banner, sleep_fn=sleep_fn)
+    html, used_stats = assemble_html_with_stats(base_dir, sleep_fn=sleep_fn)
     return html, tuple(rel for rel, _, _ in used_stats)
-
-
-def write_index_html(base_dir: Path) -> tuple[Path, tuple[str, ...]]:
-    """Assemble `templates/` and write UTF-8 (no BOM, LF) `index.html` for offline `file://` parity."""
-    root = base_dir.resolve()
-    html, used_rels = assemble_html(root, include_banner=True)
-    target = root / "index.html"
-    target.write_text(html, encoding="utf-8", newline="\n")
-    return target, used_rels
-
-
-def is_index_html_in_sync(base_dir: Path) -> bool:
-    """Return True iff on-disk `index.html` matches the assembled output from `templates/`."""
-    root = base_dir.resolve()
-    index_path = root / "index.html"
-    if not index_path.is_file() or not has_modular_templates(root):
-        return False
-    expected, _ = assemble_html(root, include_banner=True)
-    actual = index_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    return actual == expected
-
-
-def main(argv: list[str] | None = None) -> int:
-    _ = argv
-    base_dir = Path(__file__).resolve().parent.parent
-    out_path, used = write_index_html(base_dir)
-    print(f"Assembled {out_path.name} from {len(used)} template files.")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))

@@ -1,0 +1,201 @@
+/* ==========================================================================
+   活跃时段热力图卡片与右侧洞察面板
+   ========================================================================== */
+.heatmap-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.heatmap-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 324px;
+  gap: 24px;
+  align-items: center;
+  min-width: 0;
+}
+
+.heatmap-card .chart-body svg [data-band] {
+  transition: opacity 0.14s ease;
+}
+
+.heatmap-card .chart-body svg[data-active-band="0"] [data-band]:not([data-band="0"]),
+.heatmap-card .chart-body svg[data-active-band="1"] [data-band]:not([data-band="1"]),
+.heatmap-card .chart-body svg[data-active-band="2"] [data-band]:not([data-band="2"]),
+.heatmap-card .chart-body svg[data-active-band="3"] [data-band]:not([data-band="3"]) {
+  opacity: 0.2;
+}
+
+.heatmap-layout.is-empty {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.heatmap-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.heatmap-legend[hidden] { display: none; }
+
+.heat-leg-lbl {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.heat-leg-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.heat-sw {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.heatmap-insights {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: 16px 18px;
+}
+
+.heatmap-insights[hidden] { display: none; }
+
+.heat-kpi-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.heat-insight {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.heat-insight-k {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.heat-insight-v {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.heat-insight-sub {
+  font-size: 11.5px;
+  color: var(--num-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.heat-bands-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.heat-bands-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.heat-bands-dom {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.heat-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.heat-band {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.heat-band:hover { background: var(--row-hover); }
+
+.heat-band-lbl {
+  color: var(--text-2);
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.heat-band-rg {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.heat-band.is-dom .heat-band-lbl {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.heat-band-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--grid);
+  overflow: hidden;
+}
+
+.heat-band-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-grad);
+  opacity: 0.42;
+}
+
+.heat-band.is-dom .heat-band-fill { opacity: 0.95; }
+
+.heat-band-pct {
+  text-align: right;
+  color: var(--num-sub);
+  font-size: 11.5px;
+}
+
+.heat-band.is-dom .heat-band-pct {
+  color: var(--text);
+  font-weight: 650;
+}

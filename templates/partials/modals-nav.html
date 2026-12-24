@@ -18,7 +18,7 @@
 <div class="modal-backdrop" id="syncGuideBackdrop" hidden></div>
 <div class="modal-dialog glass-popover" id="syncGuideModal" role="dialog" aria-modal="true" aria-labelledby="syncGuideTitle" tabindex="-1" hidden>
   <div class="modal-header">
-    <h2 class="modal-title" id="syncGuideTitle">启用本地一键同步</h2>
+    <h2 class="modal-title" id="syncGuideTitle">未连接本地服务</h2>
     <button type="button" class="drawer-close" id="syncGuideCloseBtn" aria-label="关闭提示框">
       <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
         <path d="M4 4l8 8M12 4l-8 8" />
@@ -27,15 +27,11 @@
   </div>
   <div class="modal-body">
     <p class="modal-desc">
-      当前处于离线文件模式（<code>file://</code>）或未检测到本地同步服务。请<strong>双击 <code>refresh.bat</code>（或运行 <code>python server.py</code>）以启用一键同步</strong>。
-    </p>
-    <p class="modal-desc modal-desc-sub">
-      如果已通过命令行手动导出 <code>data.json</code>，也可以直接点击下方按钮导入。
+      未检测到本地同步服务。请在项目根目录<strong>运行 <code>refresh.bat</code>（Windows）/ <code>bash refresh.sh</code>（macOS / Linux）或 <code>python server.py</code></strong> 后重新打开或刷新本页。
     </p>
   </div>
   <div class="modal-actions">
-    <button type="button" class="btn" id="syncGuideCancelBtn">知道了</button>
-    <button type="button" class="btn btn-accent" id="syncGuideImportBtn">导入 JSON</button>
+    <button type="button" class="btn btn-accent" id="syncGuideCancelBtn">知道了</button>
   </div>
 </div>
 
@@ -44,7 +40,7 @@
   <div class="modal-header">
     <div class="pricing-modal-head-text">
       <h2 class="modal-title" id="pricingModalTitle">模型参考单价设置</h2>
-      <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075；在线模式自动持久化至本地 data/settings.json</p>
+      <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075；修改自动持久化至本地 data/settings.json</p>
     </div>
     <button type="button" class="drawer-close" id="pricingCloseBtn" aria-label="关闭单价设置" title="关闭 (Esc)">
       <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
@@ -101,7 +97,7 @@
 
   <div class="pricing-disclaimer">
     <span>注：估算按基础输入 / 缓存读取 / 输出参考单价计算，不含显式缓存写入或存储附加费及 &gt;200K 超长上下文阶梯加价。</span>
-    <label class="pricing-autosync-opt" title="默认关闭以保持纯离线体验；开启后首次打开页面将自动拉取公开汇率与参考单价">
+    <label class="pricing-autosync-opt" title="默认关闭以保持零外联启动；开启后首次打开页面将通过本地服务自动拉取公开汇率与参考单价">
       <input type="checkbox" id="pricingAutoSyncToggle" class="custom-checkbox" />
       <span>启动时自动联网同步参考价</span>
     </label>

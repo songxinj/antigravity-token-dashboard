@@ -1,4 +1,6 @@
-"""Modular read-only Antigravity token usage collector package."""
+"""Modular read-only Antigravity token usage collector package (`core`, `ingest`, `storage`, `queries`)."""
+
+from __future__ import annotations
 
 from collector.cache import (
     LoadedCacheDoc,
@@ -111,8 +113,10 @@ from collector.models import (
     ModelTotals,
     NativeDbExtraction,
     RawRecord,
+    RawToolCall,
     configure_stdio,
     has_valid_tokens,
+    infer_model_ctx_limit,
     is_valid_record_ts,
     log_stderr,
     max_valid_epoch_sec,
@@ -120,13 +124,11 @@ from collector.models import (
     safe_nonneg_int,
 )
 from collector.pipeline import (
-    _escape_json_for_js,
     build_payload,
     compute_summary_stats,
     percentile_linear,
     print_summary,
     run_collect,
-    write_outputs,
 )
 from collector.proto import (
     decode_proto_str,
@@ -141,13 +143,13 @@ from collector.proto import (
 )
 # Intentionally do NOT re-export `query_overview` / `query_conversations` functions here so
 # `import collector.query_overview` and `import collector.query_conversations` resolve to modules.
-# Import those functions from `collector.query` (or `collect`).
 from collector.query import (
     API_VERSION,
     QueryParamError,
     QueryParams,
     csv_escape_cell,
     export_conversations_csv,
+    normalize_http_query_params,
     parse_query_params,
     query_conversation_detail,
     query_meta,
@@ -182,23 +184,31 @@ from collector.sqlite_utils import (
     connect_sqlite_ro_with_retry,
     fsync_file,
     interprocess_file_lock,
+    is_missing_table_error,
     is_transient_sqlite_error,
 )
 
 __all__ = [
     "API_VERSION",
+    "BrainArtifacts",
     "CACHE_FILENAME",
     "CACHE_SCHEMA_VERSION",
     "CONTEXT_COMPACTION_MODEL",
     "DB_FILENAME",
     "DB_SCHEMA_VERSION",
+    "ExtractedConversation",
     "KIND_BROWSER_SUBAGENT",
     "KIND_COMPACTION",
     "KIND_REGULAR",
     "LEGACY_UNRECORDED_MODEL",
+    "LoadedCacheDoc",
     "MIN_VALID_EPOCH_SEC",
     "MODEL_ENUM_MAP",
     "MODEL_ID_MAP",
+    "ModelTotals",
+    "NativeDbExtraction",
+    "QueryParamError",
+    "QueryParams",
     "REC_CACHE",
     "REC_CONV",
     "REC_DUR",
@@ -207,15 +217,9 @@ __all__ = [
     "REC_MODEL",
     "REC_OUT",
     "REC_TS",
-    "UNKNOWN_MODEL",
-    "BrainArtifacts",
-    "ExtractedConversation",
-    "LoadedCacheDoc",
-    "ModelTotals",
-    "NativeDbExtraction",
-    "QueryParamError",
-    "QueryParams",
     "RawRecord",
+    "RawToolCall",
+    "UNKNOWN_MODEL",
     "build_dashboard_sqlite",
     "build_payload",
     "close_sqlite_quietly",
@@ -236,8 +240,10 @@ __all__ = [
     "discover_conversation_dbs",
     "export_conversations_csv",
     "fsync_file",
+    "infer_model_ctx_limit",
     "interprocess_file_lock",
     "is_dashboard_sqlite_fresh",
+    "is_missing_table_error",
     "is_transient_sqlite_error",
     "is_valid_record_ts",
     "load_collect_cache",
@@ -245,6 +251,7 @@ __all__ = [
     "load_conversation_metadata",
     "load_swarm_titles",
     "max_valid_epoch_sec",
+    "normalize_http_query_params",
     "normalize_model_name",
     "parse_duration_sec",
     "parse_fields",
@@ -262,5 +269,4 @@ __all__ = [
     "save_collect_cache",
     "scan_transcript_checkpoints_and_user",
     "try_unchanged_fast_path",
-    "write_outputs",
 ]

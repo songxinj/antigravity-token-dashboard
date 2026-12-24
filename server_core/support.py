@@ -20,10 +20,14 @@ from server_core.cache import (  # noqa: F401
     GZIP_MIN_BYTES,
     MAX_API_CACHE_ENTRIES,
     MAX_FILE_CACHE_ENTRIES,
+    MAX_SINGLE_FILE_CACHE_BYTES,
+    MAX_TOTAL_FILE_CACHE_BYTES,
     ApiResponseCache,
     CachedApiResponse,
     CachedFile,
+    TransientFileLockError,
     clear_file_cache,
+    clear_file_cache_under,
     compress_if_beneficial,
     file_stat_sig,
     get_cached_file,
@@ -31,6 +35,7 @@ from server_core.cache import (  # noqa: F401
     invalidate_db_version_cache,
     is_compressible,
     is_transient_win_lock,
+    prime_db_version_cache,
     read_file_bytes_and_stat_with_retry,
     read_file_bytes_with_retry,
 )
@@ -60,22 +65,25 @@ EXTENSIONS_MAP: dict[str, str] = {
 ALLOWED_ASSET_EXTENSIONS = frozenset((".css", ".js"))
 
 
+def _parse_gzip_qvalue(params: list[str]) -> float:
+    q_val = 1.0
+    for param in params:
+        if param.startswith("q="):
+            try:
+                q_val = float(param[2:].strip())
+            except ValueError:
+                return 0.0
+    return q_val
+
+
 def accepts_gzip(header_val: str | None) -> bool:
     """Return True if Accept-Encoding allows gzip (respecting q=0 opt-out)."""
     if not header_val:
         return False
     for raw_part in header_val.split(","):
         parts = [p.strip().lower() for p in raw_part.split(";") if p.strip()]
-        if not parts or parts[0] != "gzip":
-            continue
-        q_val = 1.0
-        for param in parts[1:]:
-            if param.startswith("q="):
-                try:
-                    q_val = float(param[2:].strip())
-                except ValueError:
-                    q_val = 0.0
-        return q_val > 0.0
+        if parts and parts[0] == "gzip":
+            return _parse_gzip_qvalue(parts[1:]) > 0.0
     return False
 
 
@@ -125,6 +133,46 @@ def guess_content_type(file_path: Path) -> str:
     return ctype or "application/octet-stream"
 
 
+def _stat_whitelisted_target(
+    target: Path,
+    not_found_msg: str,
+    *,
+    sleep_fn: Callable[[float], None],
+) -> tuple[int, Path | None, str]:
+    try:
+        sig = file_stat_sig(target, sleep_fn=sleep_fn, raise_on_lock=True)
+    except TransientFileLockError:
+        return 503, None, "资源正在同步更新中，请稍后重试"
+    if sig is None:
+        return 404, None, not_found_msg
+    return 200, target, ""
+
+
+def _resolve_asset_static(
+    unquoted: str,
+    base_dir: Path,
+    *,
+    sleep_fn: Callable[[float], None],
+) -> tuple[int, Path | None, str]:
+    rel = unquoted[len("/assets/") :]
+    if not rel or rel.endswith("/") or rel.startswith("/") or "//" in rel:
+        return 403, None, "禁止目录浏览"
+    assets_root = (base_dir / "assets").resolve()
+    target = (assets_root / rel).resolve()
+    if not target.is_relative_to(assets_root) or target == assets_root:
+        return 403, None, "禁止访问该路径"
+    if target.suffix.lower() not in ALLOWED_ASSET_EXTENSIONS:
+        return 403, None, "禁止访问该文件类型"
+    status, found, err = _stat_whitelisted_target(target, "静态资源不存在", sleep_fn=sleep_fn)
+    if status == 404:
+        try:
+            if target.is_dir():
+                return 403, None, "禁止目录浏览"
+        except OSError:
+            pass
+    return status, found, err
+
+
 def resolve_whitelisted_static(
     raw_path: str,
     *,
@@ -137,48 +185,14 @@ def resolve_whitelisted_static(
     unquoted = urllib.parse.unquote(raw_path)
     if "\x00" in unquoted or "\\" in unquoted:
         return 403, None, "禁止访问该路径"
-
     segments = unquoted.split("/")
     if ".." in segments or "." in segments:
         return 403, None, "禁止访问该路径"
 
-    if unquoted in ("/", "/index.html"):
-        target = (base_dir / "index.html").resolve()
-        return (200, target, "") if target.is_file() else (404, None, "页面文件不存在")
-
     if unquoted == "/favicon.ico":
         target = (base_dir / "favicon.ico").resolve()
-        return (200, target, "") if target.is_file() else (204, None, "")
-
-    if unquoted in ("/data/data.js", "/data/data.json"):
-        if is_cross_site:
-            return 403, None, "禁止跨站读取数据资源"
-        fname = "data.js" if unquoted.endswith(".js") else "data.json"
-        target = (out_dir / fname).resolve()
-        if not target.is_relative_to(out_dir):
-            return 403, None, "禁止访问该路径"
-        return (
-            (200, target, "")
-            if file_stat_sig(target, sleep_fn=sleep_fn) is not None
-            else (404, None, "数据文件不存在，请先执行同步")
-        )
-
+        st, found, err = _stat_whitelisted_target(target, "", sleep_fn=sleep_fn)
+        return (204, None, "") if st == 404 else (st, found, err)
     if unquoted.startswith("/assets/"):
-        rel = unquoted[len("/assets/") :]
-        if not rel or rel.endswith("/") or rel.startswith("/") or "//" in rel:
-            return 403, None, "禁止目录浏览"
-        assets_root = (base_dir / "assets").resolve()
-        target = (assets_root / rel).resolve()
-        if not target.is_relative_to(assets_root) or target == assets_root:
-            return 403, None, "禁止访问该路径"
-        if target.suffix.lower() not in ALLOWED_ASSET_EXTENSIONS:
-            return 403, None, "禁止访问该文件类型"
-        if target.is_dir():
-            return 403, None, "禁止目录浏览"
-        return (
-            (200, target, "")
-            if file_stat_sig(target, sleep_fn=sleep_fn) is not None
-            else (404, None, "静态资源不存在")
-        )
-
+        return _resolve_asset_static(unquoted, base_dir, sleep_fn=sleep_fn)
     return 403, None, "禁止访问未授权路径"

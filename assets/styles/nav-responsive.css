@@ -345,4 +345,9 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   .quick-nav-indicator:not(.is-instant) {
     transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease !important;
   }
+  /* 保留同步中图标旋转加载反馈（Windows 关闭系统动画效果时仍需清晰提示正在同步） */
+  .btn.is-syncing .sync-icon,
+  .pricing-sync-btn.is-syncing .sync-icon {
+    animation: spin360 0.85s linear infinite !important;
+  }
 }

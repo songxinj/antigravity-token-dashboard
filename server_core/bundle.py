@@ -1,9 +1,8 @@
 """Zero-dependency in-memory CSS/JS bundler and live HTML template rewriter for server.py.
 
-Composes modular `templates/` HTML partials on the fly (falling back to on-disk `index.html`
-when `templates/` is absent), collapses 66+ HTTP/1.1 requests down to 1 HTML + 1
-`/assets/bundle.css` + 1 `/assets/bundle.js` with automatic mtime invalidation, strong
-ETag/304, and gzip compression, while preserving `file://` offline parity and `?raw=1` debugging.
+Composes modular `templates/` HTML partials on the fly, collapsing static HTTP/1.1 requests
+down to 1 HTML + 1 `/assets/bundle.css` + 1 `/assets/bundle.js` with automatic mtime
+invalidation, strong ETag/304, and gzip compression, while preserving `?raw=1` debugging.
 """
 
 from __future__ import annotations
@@ -24,6 +23,8 @@ from server_core.cache import (
 )
 from server_core.html_assembler import assemble_html_with_stats, has_modular_templates
 
+BUNDLE_FRESH_TTL_SEC = 0.25
+
 _LINK_CSS_RE = re.compile(
     r'^[ \t]*<link\s+rel="stylesheet"\s+href="(assets/[^"]+\.css)"\s*/?>[ \t]*\r?$',
     re.MULTILINE,
@@ -37,6 +38,7 @@ _SCRIPT_JS_RE = re.compile(
 @dataclass(frozen=True)
 class _BundleSnapshot:
     signature: tuple[tuple[str, int, int], ...]
+    stat_entries: tuple[tuple[Path, int, int], ...]
     css: CachedFile
     js: CachedFile
     html: CachedFile
@@ -45,12 +47,14 @@ class _BundleSnapshot:
 
 _BUNDLE_LOCK = threading.Lock()
 _BUNDLE_CACHE: dict[Path, _BundleSnapshot] = {}
+_BUNDLE_VERIFIED_MONO: dict[Path, float] = {}
 
 
 def clear_bundle_cache() -> None:
-    """Clear in-memory asset bundle cache (used in tests)."""
+    """Clear in-memory asset bundle cache and freshness timestamps (used in tests)."""
     with _BUNDLE_LOCK:
         _BUNDLE_CACHE.clear()
+        _BUNDLE_VERIFIED_MONO.clear()
 
 
 def _extract_safe_asset_paths(base_dir: Path, raw_rels: list[str], suffix: str) -> list[tuple[str, Path]]:
@@ -74,7 +78,7 @@ def _replace_tag_block(html_text: str, pattern: re.Pattern[str], replacement_tag
         return html_text
     first_replaced = False
 
-    def _sub(match: re.Match[str]) -> str:
+    def _sub(_match: re.Match[str]) -> str:
         nonlocal first_replaced
         if not first_replaced:
             first_replaced = True
@@ -97,13 +101,43 @@ def _load_source_html_with_stats(
     *,
     sleep_fn: Callable[[float], None],
 ) -> tuple[str, tuple[tuple[str, int, int], ...]] | None:
-    if has_modular_templates(base_dir):
-        return assemble_html_with_stats(base_dir, include_banner=False, sleep_fn=sleep_fn)
-    index_path = (base_dir / "index.html").resolve()
-    if not index_path.is_file():
+    if not has_modular_templates(base_dir):
         return None
-    raw_bytes, mtime_ns, size = read_file_bytes_and_stat_with_retry(index_path, sleep_fn=sleep_fn)
-    return raw_bytes.decode("utf-8"), (("index.html", mtime_ns, size),)
+    return assemble_html_with_stats(base_dir, sleep_fn=sleep_fn)
+
+
+def _concat_asset_group(
+    files: list[tuple[str, Path]],
+    separator: bytes,
+    *,
+    sleep_fn: Callable[[float], None],
+) -> tuple[bytes, list[tuple[str, int, int]], list[tuple[Path, int, int]]]:
+    parts: list[bytes] = []
+    sigs: list[tuple[str, int, int]] = []
+    stats: list[tuple[Path, int, int]] = []
+    for rel, resolved_path in files:
+        raw, mtime_ns, size = read_file_bytes_and_stat_with_retry(resolved_path, sleep_fn=sleep_fn)
+        sigs.append((rel, mtime_ns, size))
+        stats.append((resolved_path, mtime_ns, size))
+        parts.append(f"/* === {rel} === */\n".encode("utf-8"))
+        parts.append(raw)
+        parts.append(separator)
+    return b"".join(parts), sigs, stats
+
+
+def _rewrite_bundled_html(html_text: str, css_etag: str, js_etag: str) -> str:
+    css_ver = css_etag.strip('"')
+    js_ver = js_etag.strip('"')
+    with_css = _replace_tag_block(
+        html_text,
+        _LINK_CSS_RE,
+        f'  <link rel="stylesheet" href="assets/bundle.css?v={css_ver}" />',
+    )
+    return _replace_tag_block(
+        with_css,
+        _SCRIPT_JS_RE,
+        f'  <script defer src="assets/bundle.js?v={js_ver}"></script>',
+    )
 
 
 def _build_bundle_snapshot(
@@ -122,53 +156,19 @@ def _build_bundle_snapshot(
     if not css_files or not js_files:
         return None
 
-    sig_parts: list[tuple[str, int, int]] = list(html_stats)
-
-    css_parts: list[bytes] = []
-    for rel, path in css_files:
-        raw, mtime_ns, size = read_file_bytes_and_stat_with_retry(path, sleep_fn=sleep_fn)
-        sig_parts.append((rel, mtime_ns, size))
-        css_parts.append(f"/* === {rel} === */\n".encode("utf-8"))
-        css_parts.append(raw)
-        css_parts.append(b"\n")
-    css_raw = b"".join(css_parts)
-
-    js_parts: list[bytes] = []
-    for rel, path in js_files:
-        raw, mtime_ns, size = read_file_bytes_and_stat_with_retry(path, sleep_fn=sleep_fn)
-        sig_parts.append((rel, mtime_ns, size))
-        js_parts.append(f"/* === {rel} === */\n".encode("utf-8"))
-        js_parts.append(raw)
-        js_parts.append(b"\n;\n")
-    js_raw = b"".join(js_parts)
+    html_stat_entries = [((base_dir / rel).resolve(), m_ns, sz) for rel, m_ns, sz in html_stats]
+    css_raw, css_sigs, css_stats = _concat_asset_group(css_files, b"\n", sleep_fn=sleep_fn)
+    js_raw, js_sigs, js_stats = _concat_asset_group(js_files, b"\n;\n", sleep_fn=sleep_fn)
 
     css_cached = _make_cached_virtual(css_raw, "text/css; charset=utf-8", "css")
     js_cached = _make_cached_virtual(js_raw, "application/javascript; charset=utf-8", "js")
-    css_ver = css_cached.etag.strip('"')
-    js_ver = js_cached.etag.strip('"')
+    rewritten_html = _rewrite_bundled_html(html_text, css_cached.etag, js_cached.etag)
+    html_cached = _make_cached_virtual(rewritten_html.encode("utf-8"), "text/html; charset=utf-8", "html")
+    raw_html_cached = _make_cached_virtual(html_text.encode("utf-8"), "text/html; charset=utf-8", "raw-html")
 
-    rewritten_html = _replace_tag_block(
-        html_text,
-        _LINK_CSS_RE,
-        f'  <link rel="stylesheet" href="assets/bundle.css?v={css_ver}" />',
-    )
-    rewritten_html = _replace_tag_block(
-        rewritten_html,
-        _SCRIPT_JS_RE,
-        f'  <script defer src="assets/bundle.js?v={js_ver}"></script>',
-    )
-    html_cached = _make_cached_virtual(
-        rewritten_html.encode("utf-8"),
-        "text/html; charset=utf-8",
-        "html",
-    )
-    raw_html_cached = _make_cached_virtual(
-        html_text.encode("utf-8"),
-        "text/html; charset=utf-8",
-        "raw-html",
-    )
     return _BundleSnapshot(
-        signature=tuple(sig_parts),
+        signature=(*html_stats, *css_sigs, *js_sigs),
+        stat_entries=(*html_stat_entries, *css_stats, *js_stats),
         css=css_cached,
         js=js_cached,
         html=html_cached,
@@ -177,42 +177,18 @@ def _build_bundle_snapshot(
 
 
 def _is_snapshot_fresh(
-    base_dir: Path,
     snap: _BundleSnapshot,
     *,
     sleep_fn: Callable[[float], None],
 ) -> bool:
-    for rel, old_mtime, old_size in snap.signature:
-        st = file_stat_sig((base_dir / rel).resolve(), sleep_fn=sleep_fn)
+    for resolved_path, old_mtime, old_size in snap.stat_entries:
+        st = file_stat_sig(resolved_path, sleep_fn=sleep_fn, raise_on_lock=True)
         if st is None or st[0] != old_mtime or st[1] != old_size:
             return False
     return True
 
 
-def get_bundled_resource(
-    base_dir: Path,
-    kind: str,
-    *,
-    sleep_fn: Callable[[float], None] = time.sleep,
-) -> tuple[CachedFile, str] | None:
-    """Return `(CachedFile, content_type)` for `'html' | 'raw_html' | 'css' | 'js'` with mtime caching."""
-    root = base_dir.resolve()
-    with _BUNDLE_LOCK:
-        cached = _BUNDLE_CACHE.get(root)
-    if cached is not None and _is_snapshot_fresh(root, cached, sleep_fn=sleep_fn):
-        snap = cached
-    else:
-        built = _build_bundle_snapshot(root, sleep_fn=sleep_fn)
-        if built is None:
-            return None
-        with _BUNDLE_LOCK:
-            existing = _BUNDLE_CACHE.get(root)
-            if existing is not None and existing is not cached and _is_snapshot_fresh(root, existing, sleep_fn=sleep_fn):
-                snap = existing
-            else:
-                _BUNDLE_CACHE[root] = built
-                snap = built
-
+def _select_bundle_kind(snap: _BundleSnapshot, kind: str) -> tuple[CachedFile, str] | None:
     if kind == "css":
         return snap.css, "text/css; charset=utf-8"
     if kind == "js":
@@ -222,3 +198,42 @@ def get_bundled_resource(
     if kind == "raw_html":
         return snap.raw_html, "text/html; charset=utf-8"
     return None
+
+
+def _resolve_active_snapshot(root: Path, *, sleep_fn: Callable[[float], None]) -> _BundleSnapshot | None:
+    use_ttl = sleep_fn is time.sleep
+    now_mono = time.monotonic()
+    with _BUNDLE_LOCK:
+        cached = _BUNDLE_CACHE.get(root)
+        verified_at = _BUNDLE_VERIFIED_MONO.get(root, 0.0)
+        if cached is not None and use_ttl and (now_mono - verified_at) < BUNDLE_FRESH_TTL_SEC:
+            return cached
+
+    if cached is not None and _is_snapshot_fresh(cached, sleep_fn=sleep_fn):
+        with _BUNDLE_LOCK:
+            if _BUNDLE_CACHE.get(root) is cached:
+                _BUNDLE_VERIFIED_MONO[root] = time.monotonic()
+        return cached
+
+    built = _build_bundle_snapshot(root, sleep_fn=sleep_fn)
+    if built is None:
+        return None
+    with _BUNDLE_LOCK:
+        existing = _BUNDLE_CACHE.get(root)
+        if existing is not None and existing is not cached and _is_snapshot_fresh(existing, sleep_fn=sleep_fn):
+            _BUNDLE_VERIFIED_MONO[root] = time.monotonic()
+            return existing
+        _BUNDLE_CACHE[root] = built
+        _BUNDLE_VERIFIED_MONO[root] = time.monotonic()
+        return built
+
+
+def get_bundled_resource(
+    base_dir: Path,
+    kind: str,
+    *,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> tuple[CachedFile, str] | None:
+    """Return `(CachedFile, content_type)` for `'html' | 'raw_html' | 'css' | 'js'` with mtime caching."""
+    snap = _resolve_active_snapshot(base_dir.resolve(), sleep_fn=sleep_fn)
+    return _select_bundle_kind(snap, kind) if snap is not None else None

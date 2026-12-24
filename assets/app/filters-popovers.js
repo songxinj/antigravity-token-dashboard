@@ -5,6 +5,23 @@
   var dom = App.dom;
   var state = App.state;
 
+  function applyPreservedSelections(pf) {
+    state.selectedModels = new Set();
+    for (var i = 0; i < state.sortedModels.length; i++) {
+      var m = state.sortedModels[i];
+      if (!pf.knownModelNames.has(m.name) || pf.selectedModelNames.has(m.name)) {
+        state.selectedModels.add(m.idx);
+      }
+    }
+    state.selectedWorkspaces = new Set();
+    for (var wi = 0; wi < state.workspaces.length; wi++) {
+      var wName = state.workspaces[wi].name;
+      if (!pf.knownWorkspaces || !pf.knownWorkspaces.has(wName) || (pf.selectedWorkspaces && pf.selectedWorkspaces.has(wName))) {
+        state.selectedWorkspaces.add(wName);
+      }
+    }
+  }
+
   function applyPreservedFilter(pf) {
     state.preset = pf.preset || 'today';
     if (state.preset === 'custom') {
@@ -18,23 +35,7 @@
       state.rolling24hEndSec = state.preset === '24h' ? (range.rollingEndSec || Math.ceil(Date.now() / 60000) * 60) : 0;
     }
 
-    // 保留已选模型（新增模型默认勾选）
-    state.selectedModels = new Set();
-    for (var i = 0; i < state.sortedModels.length; i++) {
-      var m = state.sortedModels[i];
-      if (!pf.knownModelNames.has(m.name) || pf.selectedModelNames.has(m.name)) {
-        state.selectedModels.add(m.idx);
-      }
-    }
-
-    // 保留已选工作区（新增工作区默认勾选）
-    state.selectedWorkspaces = new Set();
-    for (var wi = 0; wi < state.workspaces.length; wi++) {
-      var wName = state.workspaces[wi].name;
-      if (!pf.knownWorkspaces || !pf.knownWorkspaces.has(wName) || (pf.selectedWorkspaces && pf.selectedWorkspaces.has(wName))) {
-        state.selectedWorkspaces.add(wName);
-      }
-    }
+    applyPreservedSelections(pf);
 
     state.tableTab = pf.tableTab === 'model' ? 'model' : (pf.tableTab === 'tool' ? 'tool' : 'conv');
     state.search = pf.search || '';
@@ -91,10 +92,7 @@
     }
 
     App.syncDateControlsUI();
-    App.renderWorkspaceOptions();
-    App.syncWorkspaceTriggerLabel();
-    App.renderModelOptions();
-    App.syncModelTriggerLabel();
+    populateFilterOptions();
 
     if (shouldRender && state.raw) {
       if (typeof App.closeDrawer === 'function') App.closeDrawer();
@@ -109,7 +107,6 @@
     App.syncModelTriggerLabel();
   }
 
-  // 把弹层限制在视口内：按 offsetParent 换算成 left 定位，左右锚点（left:0 / right:0）通用
   function clampPopoverPosition(popoverEl) {
     if (!popoverEl) return;
     popoverEl.style.left = '';
@@ -125,52 +122,36 @@
     popoverEl.style.left = Math.round(desiredLeft - parentLeft) + 'px';
   }
 
+  function closeSinglePopover(menuEl, wrapEl, btnEl, openCls) {
+    if (!menuEl || menuEl.hidden) return false;
+    menuEl.hidden = true;
+    if (wrapEl) wrapEl.classList.remove(openCls || 'open');
+    if (btnEl) btnEl.setAttribute('aria-expanded', 'false');
+    return true;
+  }
+
   function closeAllPopovers(except) {
-    if (except !== 'model' && dom.modelFilterMenu && !dom.modelFilterMenu.hidden) {
-      dom.modelFilterMenu.hidden = true;
-      dom.modelFilterWrap.classList.remove('open');
-      dom.modelFilterBtn.setAttribute('aria-expanded', 'false');
+    if (except !== 'model' && closeSinglePopover(dom.modelFilterMenu, dom.modelFilterWrap, dom.modelFilterBtn, 'open')) {
       state.modelFocusIdx = -1;
     }
-    if (except !== 'workspace' && dom.workspaceFilterMenu && !dom.workspaceFilterMenu.hidden) {
-      dom.workspaceFilterMenu.hidden = true;
-      dom.workspaceFilterWrap.classList.remove('open');
-      dom.workspaceFilterBtn.setAttribute('aria-expanded', 'false');
+    if (except !== 'workspace' && closeSinglePopover(dom.workspaceFilterMenu, dom.workspaceFilterWrap, dom.workspaceFilterBtn, 'open')) {
       state.wsFocusIdx = -1;
     }
-    if (except !== 'startCal' && dom.startCalPopover && !dom.startCalPopover.hidden) {
-      dom.startCalPopover.hidden = true;
-      dom.startDateWrap.classList.remove('open');
-      dom.startDateBtn.setAttribute('aria-expanded', 'false');
-    }
-    if (except !== 'endCal' && dom.endCalPopover && !dom.endCalPopover.hidden) {
-      dom.endCalPopover.hidden = true;
-      dom.endDateWrap.classList.remove('open');
-      dom.endDateBtn.setAttribute('aria-expanded', 'false');
-    }
-    if (except !== 'speedInfo' && dom.speedInfoWrap && dom.speedInfoWrap.classList.contains('is-open')) {
-      dom.speedInfoWrap.classList.remove('is-open');
-      dom.speedInfoPopover.hidden = true;
-      dom.speedInfoBtn.setAttribute('aria-expanded', 'false');
-    }
-    if (except !== 'toolsInfo' && dom.toolsInfoWrap && dom.toolsInfoWrap.classList.contains('is-open')) {
-      dom.toolsInfoWrap.classList.remove('is-open');
-      dom.toolsInfoPopover.hidden = true;
-      dom.toolsInfoBtn.setAttribute('aria-expanded', 'false');
-    }
-    if (except !== 'syncMenu' && dom.syncMenu && !dom.syncMenu.hidden) {
-      dom.syncMenu.hidden = true;
-      dom.syncSplitWrap.classList.remove('open');
-      dom.syncMenuBtn.setAttribute('aria-expanded', 'false');
-    }
-    if (except !== 'autoSync' && dom.autoSyncMenu && !dom.autoSyncMenu.hidden) {
-      dom.autoSyncMenu.hidden = true;
-      dom.autoSyncWrap.classList.remove('open');
-      dom.autoSyncBtn.setAttribute('aria-expanded', 'false');
-    }
-    if (!except) {
-      state.activePopover = null;
-    }
+    if (except !== 'startCal') closeSinglePopover(dom.startCalPopover, dom.startDateWrap, dom.startDateBtn, 'open');
+    if (except !== 'endCal') closeSinglePopover(dom.endCalPopover, dom.endDateWrap, dom.endDateBtn, 'open');
+    if (except !== 'speedInfo') closeSinglePopover(dom.speedInfoPopover, dom.speedInfoWrap, dom.speedInfoBtn, 'is-open');
+    if (except !== 'toolsInfo') closeSinglePopover(dom.toolsInfoPopover, dom.toolsInfoWrap, dom.toolsInfoBtn, 'is-open');
+    if (except !== 'syncMenu') closeSinglePopover(dom.syncMenu, dom.syncSplitWrap, dom.syncMenuBtn, 'open');
+    if (except !== 'autoSync') closeSinglePopover(dom.autoSyncMenu, dom.autoSyncWrap, dom.autoSyncBtn, 'open');
+    if (!except) state.activePopover = null;
+  }
+
+  function showSinglePopover(menuEl, wrapEl, btnEl, openCls) {
+    if (!menuEl) return;
+    menuEl.hidden = false;
+    if (wrapEl) wrapEl.classList.add(openCls || 'open');
+    if (btnEl) btnEl.setAttribute('aria-expanded', 'true');
+    clampPopoverPosition(menuEl);
   }
 
   function openPopover(name) {
@@ -178,59 +159,55 @@
     state.activePopover = name;
 
     if (name === 'model') {
-      dom.modelFilterMenu.hidden = false;
-      dom.modelFilterWrap.classList.add('open');
-      dom.modelFilterBtn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(dom.modelFilterMenu);
+      showSinglePopover(dom.modelFilterMenu, dom.modelFilterWrap, dom.modelFilterBtn, 'open');
       if (state.modelSearchDebounceTimer) {
         clearTimeout(state.modelSearchDebounceTimer);
         state.modelSearchDebounceTimer = null;
       }
       App.renderModelOptions();
       state.modelFocusIdx = -1;
-    } else if (name === 'workspace') {
-      dom.workspaceFilterMenu.hidden = false;
-      dom.workspaceFilterWrap.classList.add('open');
-      dom.workspaceFilterBtn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(dom.workspaceFilterMenu);
+      return;
+    }
+    if (name === 'workspace') {
+      showSinglePopover(dom.workspaceFilterMenu, dom.workspaceFilterWrap, dom.workspaceFilterBtn, 'open');
       if (state.wsSearchDebounceTimer) {
         clearTimeout(state.wsSearchDebounceTimer);
         state.wsSearchDebounceTimer = null;
       }
       App.renderWorkspaceOptions();
       state.wsFocusIdx = -1;
-    } else if (name === 'startCal' || name === 'endCal') {
+      return;
+    }
+    if (name === 'startCal' || name === 'endCal') {
       var side = name === 'startCal' ? 'start' : 'end';
-      var pop = side === 'start' ? dom.startCalPopover : dom.endCalPopover;
-      var wrap = side === 'start' ? dom.startDateWrap : dom.endDateWrap;
-      var btn = side === 'start' ? dom.startDateBtn : dom.endDateBtn;
       App.initCalendarViewForSide(side);
       App.renderCalendar(side);
-      pop.hidden = false;
-      wrap.classList.add('open');
-      btn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(pop);
-    } else if (name === 'speedInfo') {
-      dom.speedInfoWrap.classList.add('is-open');
-      dom.speedInfoPopover.hidden = false;
-      dom.speedInfoBtn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(dom.speedInfoPopover);
-    } else if (name === 'toolsInfo') {
-      dom.toolsInfoWrap.classList.add('is-open');
-      dom.toolsInfoPopover.hidden = false;
-      dom.toolsInfoBtn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(dom.toolsInfoPopover);
-    } else if (name === 'syncMenu') {
-      dom.syncMenu.hidden = false;
-      dom.syncSplitWrap.classList.add('open');
-      dom.syncMenuBtn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(dom.syncMenu);
-    } else if (name === 'autoSync') {
-      dom.autoSyncMenu.hidden = false;
-      dom.autoSyncWrap.classList.add('open');
-      dom.autoSyncBtn.setAttribute('aria-expanded', 'true');
-      clampPopoverPosition(dom.autoSyncMenu);
+      showSinglePopover(
+        side === 'start' ? dom.startCalPopover : dom.endCalPopover,
+        side === 'start' ? dom.startDateWrap : dom.endDateWrap,
+        side === 'start' ? dom.startDateBtn : dom.endDateBtn,
+        'open'
+      );
+      return;
     }
+    var simpleMap = {
+      speedInfo: [dom.speedInfoPopover, dom.speedInfoWrap, dom.speedInfoBtn, 'is-open'],
+      toolsInfo: [dom.toolsInfoPopover, dom.toolsInfoWrap, dom.toolsInfoBtn, 'is-open'],
+      syncMenu: [dom.syncMenu, dom.syncSplitWrap, dom.syncMenuBtn, 'open'],
+      autoSync: [dom.autoSyncMenu, dom.autoSyncWrap, dom.autoSyncBtn, 'open']
+    };
+    var cfg = simpleMap[name];
+    if (cfg) showSinglePopover(cfg[0], cfg[1], cfg[2], cfg[3]);
+  }
+
+  function captureDrawerSnapshot() {
+    if (!state.drawer || !state.raw) {
+      return { convId: null, viewId: null, rootId: null, rollup: true };
+    }
+    var convId = state.drawer.convId ? String(state.drawer.convId) : null;
+    var isRollup = state.drawer.rollup !== false;
+    var rootId = state.drawer.rootId ? String(state.drawer.rootId) : (isRollup ? convId : null);
+    return { convId: convId, viewId: convId, rootId: rootId, rollup: isRollup };
   }
 
   function captureFilterSnapshot() {
@@ -243,29 +220,12 @@
         if (state.selectedModels.has(i)) selectedModelNames.add(name);
       }
     }
-    var drawerViewId = null;
-    var drawerConvId = null;
-    var drawerRootId = null;
-    var drawerRollup = true;
-    if (state.drawer && state.raw) {
-      if (state.dataMode === 'server') {
-        drawerConvId = state.drawer.convId ? String(state.drawer.convId) : null;
-        drawerViewId = drawerConvId;
-        drawerRootId = state.drawer.rootId ? String(state.drawer.rootId) : drawerConvId;
-        drawerRollup = state.drawer.rollup !== false;
-      } else {
-        var vc = state.raw.conversations[state.drawer.viewIdx];
-        var rc = state.raw.conversations[state.drawer.rootIdx];
-        drawerViewId = vc && vc.id ? String(vc.id) : null;
-        drawerConvId = drawerViewId;
-        drawerRootId = rc && rc.id ? String(rc.id) : null;
-        drawerRollup = state.drawer.viewIdx === state.drawer.rootIdx;
-      }
-    }
     var knownWorkspaces = new Set();
     for (var wi = 0; wi < state.workspaces.length; wi++) {
       knownWorkspaces.add(state.workspaces[wi].name);
     }
+    var dr = captureDrawerSnapshot();
+
     return {
       preset: state.preset,
       startDate: state.startDate,
@@ -288,10 +248,10 @@
       pageSize: state.pageSize,
       heatmapScope: state.heatmapScope,
       heatmapMetric: state.heatmapMetric,
-      drawerConvId: drawerConvId,
-      drawerViewId: drawerViewId,
-      drawerRootId: drawerRootId,
-      drawerRollup: drawerRollup
+      drawerConvId: dr.convId,
+      drawerViewId: dr.viewId,
+      drawerRootId: dr.rootId,
+      drawerRollup: dr.rollup
     };
   }
 

@@ -1,4 +1,11 @@
+<div align="center">
+
 # Antigravity Token Dashboard
+
+**零依赖、纯本地只读的 Antigravity（IDE / CLI）Token 用量与费用分析面板**
+
+想知道你在 Antigravity 里烧了多少 Token、缓存省了多少钱、哪个项目和子代理最耗额度？<br>
+30 秒一键启动，原生解析本地记录，数据永不离开本机。
 
 简体中文 | [English](README_EN.md)
 
@@ -6,204 +13,126 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB.svg)
 ![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20External-2EA043.svg)
+![Local First](https://img.shields.io/badge/Privacy-100%25%20Local%20%26%20Read--Only-7C3AED.svg)
 
-离线优先的本地 Antigravity Token 用量分析面板，用于汇总并可视化 Antigravity（IDE / CLI）历史对话的 Token 消耗趋势、参考费用估算、输出速度分布、模型分布、工具调用分析、活跃时段热力图、工作区排行、上下文占用与压缩统计，以及单会话（含真实子代理自动归并）与模型汇总明细。
+[核心亮点](#核心亮点) · [界面预览](#界面预览) · [快速开始](#快速开始) · [隐私与安全](#隐私与安全) · [架构与 API 文档](docs/ARCHITECTURE.md)
 
-- **零外部依赖**：后端仅依赖 Python 3.9+ 标准库（`sqlite3`、`http.server` 等），前端为原生 HTML/CSS/SVG + 模块化 JavaScript，无需安装任何第三方包或构建工具。
-- **只读与隐私安全**：严格只读解析本地 Antigravity 数据，服务仅绑定 `127.0.0.1`，不向任何外部服务器上传个人会话或用量数据。
-- **在线按需查询 + 离线双模式**：本地服务基于 SQLite3 提供毫秒级按需聚合与真分页，也支持双击 `index.html` 通过 `file://` 纯离线查看。
+<br>
+
+![Antigravity Token Dashboard 概览预览](docs/screenshots/dashboard-overview.png)
+
+<sub>* 界面截图由本地虚拟演示数据渲染生成，不含任何真实个人会话或工作区信息。</sub>
+
+</div>
+
+---
+
+## 核心亮点
+
+- **零外部依赖，开箱即用**：后端仅用 Python 3.9+ 标准库（`sqlite3`、`http.server`），前端为原生 HTML/CSS/SVG + 模块化 JS，无需 `pip install`、`npm install` 或任何构建步骤。
+- **100% 本地只读，零数据外传**：严格以只读方式解析本机 Antigravity 数据，服务仅绑定 `127.0.0.1`，默认完全离线启动，不上传任何对话、路径或用量统计。
+- **精准计费与子代理归并**：直接解析原生 `.db` 中的 `gen_metadata` Protobuf 计费结构，完整覆盖常规轮次、上下文压缩与浏览器子代理，并自动将真实子代理归并到所属主会话（同时隔离人工 `@[Quote]` 对话）。
+- **本地 SQLite 高速查询与增量同步**：本地服务基于 SQLite3 原地增量索引提供毫秒级按需聚合与真分页，支持定时自动同步、单次响应内联元数据与跨标签页状态广播。
+
+---
 
 ## 界面预览
 
-> 以下长截图由本地**虚拟演示数据**渲染生成，不含任何真实个人会话或工作区信息。
+| 工作区排行 · 活跃热力图 · 输出速度 | 深色主题 · 会话抽屉 · 子代理与压缩追踪 |
+| :---: | :---: |
+| ![工作区排行、活跃热力图与输出速度](docs/screenshots/dashboard-analytics.png) | ![深色主题会话详情抽屉](docs/screenshots/dashboard-dark-drawer.png) |
+
+<details>
+<summary>展开查看完整页面长截图（浅色主题）</summary>
+<br>
 
 ![Antigravity Token Dashboard 浅色主题完整界面预览](docs/screenshots/dashboard-light.png)
 
-## 环境要求
+</details>
 
-- **运行**：Python `3.9+`（零第三方包依赖）+ 现代浏览器（Chrome / Edge / Firefox / Safari）
-- **运行前端单测（可选）**：Node.js `18+`（仅使用内置 `node:test` 与 `node:assert`）
+---
+
+## 核心功能
+
+- **用量与费用一目了然**：总 Token、请求次数、缓存命中率与周期环比（PoP Delta，自动对齐日内同期进度）；支持 `USD` / `CNY` 切换、缓存节省测算、按模型自定义单价与可选在线参考价同步。
+- **多维度可视化洞察**：每日/分时/累计趋势图、模型用量环形占比、工具调用分析（次数 / Token / 耗时 / 成功率）、工作区排行、星期 × 小时活跃热力图、P50 / P90 输出速度与耗时分布。
+- **会话下钻抽屉**：查看单个会话的当前上下文占用与压缩阈值（`ctx_limit`）、真实压缩次数与消耗、主会话与子代理 Token 占比、子代理明细下钻及逐请求速度/Token 走势。
+- **流畅的日常使用体验**：浅色 / 深色双主题无缝切换，支持 `今天` / `24h` / `7天` / `30天` / `自定义区间` 及模型/工作区多选筛选；筛选条件与抽屉状态自动写入 URL（刷新不丢失）；支持 `/` 搜索、`r` 增量同步、`[` / `]` 切换时间预设；底部提供「会话排行 / 模型汇总 / 工具汇总」三视图与防公式注入的 UTF-8 BOM CSV 导出。
+
+---
 
 ## 快速开始
 
-### 方式一：一键刷新 / 启动（推荐）
+### 环境要求
 
-- **Windows**：双击根目录下的 `refresh.bat`（纯 ASCII + CRLF，自动探测 `python` 或 `py -3`）
-- **macOS / Linux**：在根目录执行 `bash refresh.sh`（纯 ASCII + LF，自动探测 `python3` 或 `python`）
+- **运行**：Python `3.9+`（纯标准库，无需安装任何第三方包）+ 任意现代浏览器
+- **前端单测（可选）**：Node.js `18+`（仅使用内置 `node:test`）
 
-脚本会严格校验 `http://127.0.0.1:8765/api/health` 的 `ok === true` 且 `app === "antigravity-token-dashboard"`：
-- 若本地服务已运行，则自动触发 `POST /api/sync` 增量同步（遇 `409` 自动短暂重试）并打开面板；
-- 若本地服务未运行，则先执行 `collect.py` 采集数据，再启动 `server.py` 并自动打开浏览器。
+### 30 秒一键启动（推荐）
 
-> 可通过环境变量 `PORT` 自定义端口，例如 Windows `set PORT=8766 && refresh.bat`，macOS / Linux `PORT=8766 bash refresh.sh`。
+```bash
+git clone https://github.com/songxinj/antigravity-token-dashboard.git
+cd antigravity-token-dashboard
 
-### 方式二：手动运行采集、本地服务或离线打开
+# Windows（或直接双击 refresh.bat）
+refresh.bat
 
-1. **增量采集（支持零变更短路与纯 SQLite 轻量模式）或全量重建**：
+# macOS / Linux
+bash refresh.sh
+```
+
+脚本会自动检测本地服务状态：
+- 若服务尚未运行：先增量采集 `~/.gemini/antigravity`（同时兼容 `antigravity-ide` 与 `antigravity-cli`），再启动 `http://127.0.0.1:8765` 并自动打开浏览器；
+- 若服务已在运行：直接触发增量同步并刷新打开面板。
+
+> 自定义端口可通过 `PORT` 环境变量指定，例如 Windows `set PORT=8766 && refresh.bat`，macOS / Linux `PORT=8766 bash refresh.sh`。
+
+<details>
+<summary>手动命令行 / 自定义数据目录</summary>
+
+1. **手动增量采集或全量重建**：
    ```bash
    python collect.py
-   python collect.py --no-offline
-   python collect.py --full
+   python collect.py --full                # 忽略缓存全量重建
    python collect.py --root "C:\Users\<用户名>\.gemini\antigravity" --out "./data"
    ```
-2. **启动本地服务（默认端口 `8765`）**：
+2. **手动启动本地服务**：
    ```bash
    python server.py --port 8765
-   python server.py --port 8765 --no-browser --no-offline
+   python server.py --port 8765 --no-browser
    ```
-3. **纯离线查看**：采集完成后，直接双击 `index.html` 即可通过 `file://` 加载 `data/data.js`，或在页面顶部导入 `data/data.json`。
 
-## 只读安全与隐私声明
+</details>
 
-- **本地数据源严格只读**：
-  - 对 `conversation_summaries.db` 与原生对话库 `conversations/*.db` 均使用 SQLite 只读 URI 模式（`?mode=ro`，遇到锁竞争自动退避重试；只读目录无活跃 `-wal` 时支持 `?mode=ro&immutable=1` 回退），绝不修改原数据库业务表或历史记录。
-  - **SQLite WAL 模式说明**：当目标库处于 WAL（Write-Ahead Logging）模式时，SQLite 驱动在以 `?mode=ro` 协调共享读锁期间仍可能读写同目录的 `-shm` 共享内存锁索引；采集脚本本身不向源目录写入任何业务文件。
-  - 对 `transcript.jsonl` 与 Swarm `members.json` 仅做只读解析，不创建、修改或删除源目录下的任何文件。
-- **网络访问边界**：
-  - 本地服务仅监听 `127.0.0.1`，所有统计与查询均在本地完成，**不会上传任何个人对话、路径或 Token 数据**。
-  - 仅在用户主动点击同步（或开启“启动时自动联网同步参考价”）时，通过价格配置同步（`server_core/pricing.py`）向公开汇率接口与 OpenRouter 公开模型列表请求只读定价元数据（不附带任何本地数据或凭据）；默认离线启动，不自动外联。
-- **开源分享提示**：仓库已通过 `.gitignore` 忽略 `data/` 与 `*.sqlite`，打包或提交前请确保不含个人 `data/` 目录。
+---
 
-## 数据来源与字段口径
+## 隐私与安全
 
-默认数据根目录为 `~/.gemini/antigravity`（Windows 下通常为 `C:\Users\<用户名>\.gemini\antigravity`，可通过 `--root` 覆盖）：
+- **源数据严格只读**：所有 Antigravity 原生数据库均以 SQLite 只读 URI（`?mode=ro`）打开，`transcript.jsonl` 与 Swarm 元数据仅作只读解析，绝不修改任何业务历史记录。
+- **仅监听本机回环地址**：服务端严格绑定 `127.0.0.1`，并内置 `Host` / `Origin` / `Sec-Fetch-Site` 校验、`CSP`、`X-Frame-Options: DENY` 与静态路径白名单。
+- **默认完全离线**：启动和统计过程不发起任何外部请求；仅当你手动点击价格同步（或主动勾选自动同步参考价）时，才向公开接口拉取汇率与模型公开参考单价，不携带任何本地数据。
+- **防误提交保护**：仓库 `.gitignore` 已默认忽略 `data/` 与 `*.sqlite`，请勿在分享或提交代码时打包个人 `data/` 目录。
 
-- **主数据源（原生对话数据库）**：单趟 `os.scandir()` 扫描 `<root>/conversations/*.db`（默认根目录同时汇总 `antigravity-ide` 与 `antigravity-cli`，并收集 `.db-wal` 统计属性；同一 `conversation_id` 跨目录并存时按有效文件大小、更新时间与目录优先级自动择优，首选库为空或不可读时自动尝试兄弟库）：
-  - **计费字段与上下文阈值（`gen_metadata`）**：采用单遍按需过滤 Protobuf 解析器读取计费子结构 `u = w[4]`，其中 `u[2]` 为纯未缓存输入 `input_tokens`、`u[3]` 为 `output_tokens`（含思考 Token）、`u[5]` 为 `cache_read_tokens`，`u[1]` 为 `ModelOrAlias` 模型枚举号（仅用于模型映射，绝不计入输入 Token），自动过滤三项全为 `0` 的空步；同步解析 `w[9][10][4]` 记录每会话最新的有效上下文压缩阈值 `ctx_limit`。
-  - **严格优先级模型规范化**：按 **权威枚举号 `MODEL_ENUM_MAP[u[1]]` → 精确执行/日志模型 ID `MODEL_ID_MAP[w[19]]` → 模型族 + 词边界档位正则（`XHigh` 优先于 `High`）** 规范化模型名，防止父会话 UI 标签 `w[21]` 覆盖实际执行模型。
-  - **全步骤计费覆盖（`step_type IN (14, 15, 23, 85)`）**：
-    - `step_type = 14`：统计用户消息数 `user_msgs`。
-    - `step_type = 15`：常规规划响应时间戳关联与兜底链，标记 `kind = 0`。
-    - `step_type = 23`（**原生 DB 上下文压缩直接计费**）：支持 `status ∈ {3, 5, 6}`，保留 `steps.metadata[9]` 中的真实计费模型与 Token，排除早期 `< 1000` Token 的纯标题初始化检查点，标记 `kind = 1`；并与 `transcript.jsonl` `CHECKPOINT` 按 `step_index` 去重互补。
-    - `step_type = 85`（**浏览器子代理 `browser_subagent` 计费**）：覆盖携带非零 `steps.metadata[9]` Token 的调用，严格按 `u[1]` 映射模型，标记 `kind = 2`（不计入主会话上下文水位，不计入速度样本）。
-  - **8 元组记录格式与同秒保序**：每条输出记录采用 `[ts_epoch_sec, convIdx, modelIdx, input, cache_read, output, dur_s, kind]`（`kind`: `0 = 常规`, `1 = 上下文压缩`, `2 = 浏览器子代理`），同秒多步按会话内提取序号 `seq` 严格保序。
-- **空库日志回退与分段去重**：若原生 `.db` 无有效记录，自动回退读取同源 `transcript.jsonl`，支持 `step_index` 回退分段去重；缺失模型字段的早期日志归类为 `"未记录模型 (旧日志)"`。
-- **跨目录会话标题恢复、Swarm 标题与精准子代理判定**：
-  - 默认根目录下合并读取 `antigravity`、`antigravity-ide`、`antigravity-cli` 的 `conversation_summaries.db` 及 `brain/*/.system_generated/swarm/members.json`，并清洗 `<USER_REQUEST>` 包装标签。
-  - **仅对真实子代理（`is_true_subagent`: `agent` 非空或 `user_msgs == 0`）执行父链工作区继承与父子归并**；人类通过 `@[Quote]` 创建的独立对话保留自身真实工作区，杜绝工作区污染与误归并。
-- **版本化增量缓存、SQLite3 聚合索引库与零变更短路**：
-  - 增量缓存 `data/.collect_cache.json` 记录各会话指纹及元数据/输出摘要；采集产物 `data/data.json`、`data/data.js` 与 `data/dashboard.sqlite` 全部准备完成后原子发布，发布中途失败自动回滚。
-  - 元数据、源文件与现有输出均未变化时返回 `unchanged: true`，零变更短路复用已有快照。
+---
 
-## 指标与页面功能
+## 架构、API 与开发测试
 
-- **总 Token 与双行数值同屏**：`total = input + cache_read + output`；全站采用 **上方简写（K/M/B/T）+ 下方小号精确千分位** 双行展示（悬浮 Tooltip 同时提供精确值与简写）。
-- **参考费用估算与自定义/实时单价（`#costStrip` / `#pricingModal`）**：支持 `USD` / `CNY` 切换、按模型家族自定义单价（在线模式持久化至 `data/settings.json`，离线回退 `localStorage`）、单行还原与一键恢复默认、缓存节省展示及按需在线同步公开汇率与参考价（默认不静默联网）。*注：底层 `.db` 未单独落盘 `cache_creation_input_tokens`，费用估算不含显式缓存写入溢价及长上下文阶梯倍率，仅供参考。*
-- **KPI 环比徽标（PoP Delta）**：中文红涨绿跌配色；`今天` 及以今天结尾的多日预设自动对齐同期等长日内进度；历史不足两倍跨度时自动隐藏不完整对比。
-- **灵活筛选、URL 状态保留与快捷操作**：支持 `今天`、滚动 `24h`、`昨天`、`3天`、`7天`、`30天`、`90天`、`全部` 与自定义区间，支持模型与工作区搜索多选、分时/累计趋势切换、独立范围/指标切换的活跃热力图；筛选条件、当前页签与打开的会话抽屉自动同步到 URL 参数（刷新保留视图），并提供 `/` 聚焦搜索、`r` 增量同步、`[`/`]` 切换时间预设快捷键；底部支持 **「会话排行 | 模型汇总 | 工具汇总」** 三视图分析与防公式注入的 UTF-8 BOM CSV 导出。
-- **子代理归并、上下文占用与下钻抽屉**：主会话排行自动合并真实子代理；抽屉展示当前上下文占用 / `ctx_limit` 占比、峰值、`刚完成压缩` 提示、真实压缩次数与消耗、主会话/子代理占比、工具调用明细、子代理下钻与逐请求 Token/速度图表。
-- **输出速度口径**：原生 `gen_metadata` 取 `first_text_seconds + stream_seconds`（中断/错误、压缩与浏览器子代理不计入速度样本）；长序列分桶速度按加权均值 `Σout / Σdur` 计算。
+想了解 Protobuf 字段解析口径、子代理归并规则、SQLite 聚合查询、完整 HTTP API 清单与项目文件结构，请查阅 [**架构与技术文档 (docs/ARCHITECTURE.md)**](docs/ARCHITECTURE.md)。
 
-## 本地服务 API 与安全策略
-
-`server.py` 基于 Python 标准库 `BaseHTTPRequestHandler` + `ThreadingHTTPServer`，仅监听 `127.0.0.1`：
-
-- `GET /api/health`：健康检查（返回 `{"ok": true, "app": "antigravity-token-dashboard"}`）
-- `GET /api/meta`：返回数据集元信息、`data_version`、全局模型、工具与工作区列表
-- `GET /api/overview`：按时间范围、时区（支持 DST IANA `tz` 与 `tz_offset`）、模型与工作区聚合 KPI、PoP 环比、趋势、热力图、速度与工具调用汇总
-- `GET /api/conversations`：SQLite 真服务端分页（`LIMIT/OFFSET`）、全列排序与跨主会话/子代理搜索
-- `GET /api/conversations/<conv_id>`：抽屉懒加载（`rollup=1` 主会话归并 / `rollup=0` 子代理下钻）
-- `GET /api/export/conversations.csv`：带 UTF-8 BOM 与 CSV 公式注入防护的筛选导出
-- `GET /api/data`：完整原始 JSON 兼容接口
-- `POST /api/sync`：增量同步（`?full=1` 或 `{"full": true}` 全量冷扫重建；`?offline=0` 仅更新 `dashboard.sqlite`，后台自动同步默认启用）
-- `POST /api/pricing/sync`：在线同步公开 USD/CNY 汇率与参考模型定价
-- `GET/POST /api/settings`：读写本地持久化的价格与偏好配置（`data/settings.json`）
-- `GET /assets/bundle.css` / `/assets/bundle.js`：零构建内存拼包静态资源（按文件 mtime 自动失效，访问 `/?raw=1` 可切回逐文件调试）
-
-安全与性能边界：Windows 启用 `SO_EXCLUSIVEADDRUSE` 防端口双开；严格校验本地 `Host`、`Sec-Fetch-Site`、`Origin`、`64KB` 请求体上限、`10s` 超时与脱敏 `500` 响应，全站下发 `CSP`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`；静态资源采用白名单校验禁止越界访问；内置 `gzip`、强 `ETag`/`304`、有界 API LRU 缓存及 `collector/*.py` 原子热重载。
-
-## 运行测试与检查
-
-项目全部测试同样零外部依赖（CI 会在 Ubuntu 与 Windows 上自动执行）：
+全部单元测试同样零外部依赖（CI 在 Ubuntu 与 Windows 自动验证）：
 
 ```bash
 # Python 语法检查与单元测试
-python -m py_compile collect.py server.py server_core/*.py collector/*.py tests/*.py
-python -m unittest discover -s tests -v
+python -B -c "import py_compile, pathlib; [py_compile.compile(str(f), doraise=True) for f in sorted(pathlib.Path('.').rglob('*.py')) if '__pycache__' not in f.parts]"
+python -B -m unittest discover -s tests -v
 
 # 前端语法检查与单元测试（需 Node.js 18+）
-for f in assets/*.js assets/charts/*.js assets/app/*.js; do node --check "$f" || exit 1; done
+python -B -c "import subprocess, pathlib; [subprocess.run(['node', '--check', str(f)], check=True) for f in sorted(pathlib.Path('assets').rglob('*.js'))]"
 node --test tests/test_frontend.mjs tests/test_frontend_ui.mjs
 ```
 
-> Windows PowerShell 5.1 不自动展开通配符，可改用循环或直接参考 `.github/workflows/ci.yml` 中的跨平台脚本。
-
-## 文件结构
-
-```text
-antigravity-token-dashboard/
-├── .github/workflows/ci.yml        # GitHub Actions 跨平台 CI（Ubuntu + Windows）
-├── .gitattributes                  # 跨平台换行符规范（.bat=CRLF，.sh 与源码=LF）
-├── .gitignore                      # 忽略本地 data/ 个人数据、SQLite 与缓存文件
-├── LICENSE                         # MIT 开源协议
-├── README.md                       # 中文项目文档
-├── README_EN.md                    # 英文项目文档
-├── docs/screenshots/               # README 演示截图（基于虚拟数据渲染，无隐私泄露）
-├── refresh.bat                     # Windows 一键探测在线刷新或采集启动脚本
-├── refresh.sh                      # macOS / Linux 一键探测在线刷新或采集启动脚本
-├── collect.py                      # 采集 CLI 入口与向后兼容公共门面（委托 collector/）
-├── collector/                      # 模块化只读采集与 SQLite 查询包（纯标准库）
-│   ├── __init__.py                 # 公共符号统一导出
-│   ├── models.py                   # 常量、NamedTuple、MODEL_ENUM_MAP 与模型规范化
-│   ├── proto.py                    # 单遍有符号 int64 安全 Protobuf 线协议解析器
-│   ├── metadata.py                 # 工作区 URI、summaries 读取、标题清洗与 is_true_subagent
-│   ├── discovery.py                # 单趟 os.scandir 探测（DB / -wal / transcript / Swarm）
-│   ├── native_db.py                # 原生对话 SQLite 只读采集（step 14/15/23/85）
-│   ├── native_db_decode.py         # gen_metadata Protobuf 解码、时间戳对齐与压缩去重
-│   ├── transcript_scan.py          # 二进制 CHECKPOINT 快速扫描与首条 USER_INPUT 提取
-│   ├── transcript.py               # 流式回退分段安全 transcript.jsonl 采集器
-│   ├── sources.py                  # 单会话提取编排与公共门面
-│   ├── sqlite_utils.py             # 只读 SQLite 重试、fsync 与跨进程文件锁
-│   ├── cache.py                    # 版本化增量缓存与零变更短路
-│   ├── db.py                       # dashboard.sqlite（schema v3）原子构建与元数据读取
-│   ├── db_aggregate.py             # 会话树、上下文统计与工作区预聚合
-│   ├── outputs.py                  # 摘要统计、原子 JSON/JS 写出与 CLI 汇总打印
-│   ├── pipeline.py                 # 8 元组组装、子代理归并与 run_collect 编排
-│   ├── query.py                    # SQLite3 只读查询引擎公共门面
-│   ├── query_time.py               # DST 安全 IANA 时区历法算术与 PoP 边界计算
-│   ├── query_common.py             # 查询参数校验、缓存键规范化与 SQL WHERE 构建
-│   ├── query_meta.py               # /api/meta 元数据与上期 PoP 单趟查询
-│   ├── query_overview.py           # /api/overview 单趟下推聚合（KPI/PoP/工作区）
-│   ├── query_summaries.py          # 模型汇总、热力图洞察与速度分位数构建
-│   ├── query_timelines.py          # 分时/24h/按日/按周趋势与迷你趋势线构建
-│   ├── query_tools.py              # 工具调用统计 SQLite 查询
-│   ├── query_conversations.py      # /api/conversations 真分页与 CSV 防护导出
-│   └── query_detail.py             # 单会话详情抽屉懒加载与子代理归并查询
-├── server.py                       # 本地 HTTP/1.1 CLI 启动入口（薄门面，委托 server_core/）
-├── server_core/                    # 本地服务端核心子模块（纯标准库，低耦合高内聚）
-│   ├── __init__.py                 # 包初始化
-│   ├── http_base.py                # SecureHttpHandler：HTTP/1.1 传输、安全头与缓存响应原语
-│   ├── handler.py                  # DashboardHTTPServer 与 DashboardHandler 路由分发
-│   ├── runtime.py                  # CollectRuntime：热重载状态、并发锁与依赖注入容器
-│   ├── api.py                      # SQLite 查询执行与 /api/sync 参数/响应封装
-│   ├── bundle.py                   # 零构建内存 CSS/JS 拼包与模板实时组装
-│   ├── html_assembler.py           # 声明式 HTML 片段组装器（templates/ -> index.html）
-│   ├── cache.py                    # 静态文件缓存、DB 版本缓存与有界 API LRU 缓存
-│   ├── pricing.py                  # 公开 USD/CNY 汇率与参考单价同步（复用前端目录）
-│   ├── reload.py                   # 读写锁与 collector/*.py 隔离原子热重载
-│   ├── settings.py                 # data/settings.json 本地配置校验与原子持久化
-│   └── support.py                  # HTTP 内容协商、ETag 与静态白名单解析
-├── templates/                      # 模块化 HTML 源码（按业务区块高内聚拆分）
-│   ├── shell.html                  # 主页面壳、样式/脚本清单与 @include 插槽
-│   └── partials/                   # 独立区块片段（topbar/empty-state/kpi-cost/trend-models/tools/workspace-heatmap/speed/tables/drawer/modals-nav）
-├── index.html                      # 由 templates/ 组装生成的离线就绪页面（支持直接 file:// 打开）
-├── assets/
-│   ├── theme-init.js               # 首屏无闪烁同步主题初始化脚本（零内联脚本）
-│   ├── style.css                   # 基础样式层（与 assets/styles/*.css 由 index.html 组合加载）
-│   ├── styles/                     # 模块化双主题样式表（tokens/layout/charts/drawer/tools 等）
-│   ├── charts.js                   # SVG 图表核心引擎（调色板、双行格式、比例尺与分桶）
-│   ├── charts/                     # 模块化图表组件（axes/bar-line/cartesian/categorical/donut-legend/hbar/heatmap/hover/line/sparkline/tooltip）
-│   ├── app.js                      # 前端引导入口与事件绑定
-│   └── app/                        # 模块化前端引擎（api-client/data-engine/filters/pricing/render-*/sync/tools 等）
-├── tests/
-│   ├── test_collect.py             # 采集器、Protobuf、step 23/85、回退分段与增量缓存单测
-│   ├── test_db_api.py              # SQLite 构建、聚合口径、分页/搜索/抽屉/工具/CSV 单测
-│   ├── test_server.py              # 本地服务安全边界、锁重试、gzip/ETag 与热重载单测
-│   ├── test_frontend.mjs           # 前端核心逻辑与 API 客户端 Node 单元测试
-│   └── test_frontend_ui.mjs        # 前端 UI、抽屉视图模型、图表与样式回归测试
-└── data/                           # （已被 .gitignore 忽略）本地采集生成的个人数据与缓存
-```
+---
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。如果这个面板帮到了你，欢迎点个 **Star** 或提交 Issue / PR！

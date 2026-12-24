@@ -41,16 +41,54 @@
         if (av === null && bv === null) return b.calls - a.calls;
         if (av === null) return 1;
         if (bv === null) return -1;
-        if (av !== bv) return (av - bv) * dir;
-        return b.calls - a.calls;
+        return av !== bv ? (av - bv) * dir : (b.calls - a.calls);
       }
       var diff = (Number(a[key]) || 0) - (Number(b[key]) || 0);
-      if (diff !== 0) return diff * dir;
-      return b.calls - a.calls;
+      return diff !== 0 ? diff * dir : (b.calls - a.calls);
     });
 
     state.filteredToolRows = filtered;
     renderToolTableUI();
+  }
+
+  function buildToolTableRowHtml(r) {
+    var escapeHtml = App.escapeHtml;
+    var fmtFull = App.fmtFull;
+    var dualParts = App.dualParts;
+    var numCell = App.numCell;
+    var color = App.getToolCategory(r.key).color;
+    var callsDual = dualParts(r.calls);
+    var callsCell = '<td class="col-num" title="' + escapeHtml(callsDual.full + ' 次调用（占比 ' + r.callShare.toFixed(1) + '%）') + '">' +
+      '<div class="dual-num"><span class="dual-main">' + escapeHtml(callsDual.compact) + '</span>' +
+      '<span class="dual-sub">' + r.callShare.toFixed(1) + '%</span></div></td>';
+
+    var srCell = '<td class="col-num"><span style="color:var(--muted)">—</span></td>';
+    if (r.successRate !== null) {
+      var srCls = successRateClass(r.successRate);
+      var srStr = r.successRate.toFixed(1) + '%';
+      var srTip = '成功 ' + fmtFull(r.okCalls) + ' · 失败 ' + fmtFull(r.errorCalls) + ' · 取消 ' + fmtFull(r.cancelledCalls);
+      srCell = '<td class="col-num" title="' + escapeHtml(srTip) + '">' +
+        '<div class="rate-cell"><span class="rate-val">' + escapeHtml(srStr) + '</span>' +
+        '<span class="rate-bar" aria-hidden="true"><span class="rate-bar-fill ' + srCls + '" style="width:' + Math.min(100, Math.max(0, r.successRate)).toFixed(1) + '%"></span></span>' +
+        '</div></td>';
+    }
+
+    var durCell = '<td class="col-num" title="' + escapeHtml('累计耗时 ' + fmtToolDuration(r.totalDurSec) + '（占 ' + r.durShare.toFixed(1) + '%），平均单次 ' + fmtToolDuration(r.avgDurSec)) + '">' +
+      '<div class="dual-num"><span class="dual-main">' + escapeHtml(fmtToolDuration(r.totalDurSec)) + '</span>' +
+      '<span class="dual-sub">均 ' + escapeHtml(fmtToolDuration(r.avgDurSec)) + '</span></div></td>';
+
+    var tokDual = dualParts(r.totalTokens);
+    var tokCell = '<td class="col-num cell-total" title="' + escapeHtml(tokDual.full + ' Token（占工具 Token ' + r.tokenShare.toFixed(1) + '%）') + '">' +
+      '<div class="dual-num"><span class="dual-main">' + escapeHtml(tokDual.compact) + '</span>' +
+      '<span class="dual-sub">' + r.tokenShare.toFixed(1) + '%</span></div></td>';
+
+    return '<tr>' +
+      '<td><span class="model-summary-name"><span class="model-dot" style="background:' + escapeHtml(color) + '"></span>' +
+        '<span class="model-summary-name-text" title="' + escapeHtml(r.name) + '">' + escapeHtml(r.name) + '</span>' +
+        '<span class="tool-cat-tag">' + escapeHtml(r.categoryLabel) + '</span></span></td>' +
+      callsCell + srCell + durCell + tokCell +
+      numCell(r.input) + numCell(r.cacheRead) + numCell(r.output) +
+    '</tr>';
   }
 
   function renderToolTableUI() {
@@ -62,8 +100,7 @@
     if (dom.toolSortHeaders) {
       for (var h = 0; h < dom.toolSortHeaders.length; h++) {
         var th = dom.toolSortHeaders[h];
-        var col = th.getAttribute('data-tool-sort');
-        var active = col === state.toolSortKey;
+        var active = th.getAttribute('data-tool-sort') === state.toolSortKey;
         th.classList.remove('active-sort', 'asc', 'desc');
         if (active) th.classList.add('active-sort', state.toolSortDir);
         th.setAttribute('aria-sort', active ? (state.toolSortDir === 'asc' ? 'ascending' : 'descending') : 'none');
@@ -71,11 +108,6 @@
     }
 
     var rows = state.filteredToolRows || [];
-    var escapeHtml = App.escapeHtml;
-    var fmtFull = App.fmtFull;
-    var dualParts = App.dualParts;
-    var numCell = App.numCell;
-
     if (!rows.length) {
       dom.toolTableBody.innerHTML = '';
       if (dom.toolTableEmptyMsg) dom.toolTableEmptyMsg.hidden = false;
@@ -85,54 +117,45 @@
 
     if (dom.toolTableEmptyMsg) dom.toolTableEmptyMsg.hidden = true;
     var htmlParts = new Array(rows.length);
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      var color = App.getToolCategory(r.key).color;
-      var callsDual = dualParts(r.calls);
-      var callsCell = '<td class="col-num" title="' + escapeHtml(callsDual.full + ' 次调用（占比 ' + r.callShare.toFixed(1) + '%）') + '">' +
-        '<div class="dual-num"><span class="dual-main">' + escapeHtml(callsDual.compact) + '</span>' +
-        '<span class="dual-sub">' + r.callShare.toFixed(1) + '%</span></div></td>';
-
-      var srCell;
-      if (r.successRate === null) {
-        srCell = '<td class="col-num"><span style="color:var(--muted)">—</span></td>';
-      } else {
-        var srCls = successRateClass(r.successRate);
-        var srStr = r.successRate.toFixed(1) + '%';
-        var srTip = '成功 ' + fmtFull(r.okCalls) + ' · 失败 ' + fmtFull(r.errorCalls) + ' · 取消 ' + fmtFull(r.cancelledCalls);
-        srCell = '<td class="col-num" title="' + escapeHtml(srTip) + '">' +
-          '<div class="rate-cell"><span class="rate-val">' + escapeHtml(srStr) + '</span>' +
-          '<span class="rate-bar" aria-hidden="true"><span class="rate-bar-fill ' + srCls + '" style="width:' + Math.min(100, Math.max(0, r.successRate)).toFixed(1) + '%"></span></span>' +
-          '</div></td>';
-      }
-
-      var durCell = '<td class="col-num" title="' + escapeHtml('累计耗时 ' + fmtToolDuration(r.totalDurSec) + '（占 ' + r.durShare.toFixed(1) + '%），平均单次 ' + fmtToolDuration(r.avgDurSec)) + '">' +
-        '<div class="dual-num"><span class="dual-main">' + escapeHtml(fmtToolDuration(r.totalDurSec)) + '</span>' +
-        '<span class="dual-sub">均 ' + escapeHtml(fmtToolDuration(r.avgDurSec)) + '</span></div></td>';
-
-      var tokDual = dualParts(r.totalTokens);
-      var tokCell = '<td class="col-num cell-total" title="' + escapeHtml(tokDual.full + ' Token（占工具 Token ' + r.tokenShare.toFixed(1) + '%）') + '">' +
-        '<div class="dual-num"><span class="dual-main">' + escapeHtml(tokDual.compact) + '</span>' +
-        '<span class="dual-sub">' + r.tokenShare.toFixed(1) + '%</span></div></td>';
-
-      htmlParts[i] =
-        '<tr>' +
-          '<td><span class="model-summary-name"><span class="model-dot" style="background:' + escapeHtml(color) + '"></span>' +
-            '<span class="model-summary-name-text" title="' + escapeHtml(r.name) + '">' + escapeHtml(r.name) + '</span>' +
-            '<span class="tool-cat-tag">' + escapeHtml(r.categoryLabel) + '</span></span></td>' +
-          callsCell +
-          srCell +
-          durCell +
-          tokCell +
-          numCell(r.input) +
-          numCell(r.cacheRead) +
-          numCell(r.output) +
-        '</tr>';
-    }
+    for (var i = 0; i < rows.length; i++) htmlParts[i] = buildToolTableRowHtml(rows[i]);
     dom.toolTableBody.innerHTML = htmlParts.join('');
     if (dom.toolTableFootInfo) {
-      dom.toolTableFootInfo.textContent = '共 ' + fmtFull(rows.length) + ' 种活跃工具 · Token 按触发轮次均摊归因（叠加浏览器子代理独立计费）';
+      dom.toolTableFootInfo.textContent = '共 ' + App.fmtFull(rows.length) + ' 种活跃工具 · Token 按触发轮次均摊归因（叠加浏览器子代理独立计费）';
     }
+  }
+
+  function buildDrawerToolRowHtml(it, metricMode) {
+    var escapeHtml = App.escapeHtml;
+    var fmtCompact = App.fmtCompact;
+    var fmtFull = App.fmtFull;
+    var color = App.getToolCategory(it.key).color;
+    var share = App.getToolMetricShare(it, metricMode);
+    var mainVal = metricMode === 'tokens'
+      ? fmtCompact(it.totalTokens)
+      : metricMode === 'dur' ? fmtToolDuration(it.totalDurSec) : (fmtFull(it.calls) + ' 次');
+    var srStr = it.successRate !== null ? it.successRate.toFixed(1) + '%' : '—';
+    var srCls2 = successRateClass(it.successRate);
+    var errTxt = (it.errorCalls > 0 || it.cancelledCalls > 0)
+      ? (' · 失败 ' + fmtFull(it.errorCalls) + (it.cancelledCalls > 0 ? (' / 取消 ' + fmtFull(it.cancelledCalls)) : ''))
+      : '';
+    var subLine = fmtFull(it.calls) + ' 次 (' + it.callShare.toFixed(1) + '%) · Token ' + fmtCompact(it.totalTokens) +
+      ' · 耗时 ' + fmtToolDuration(it.totalDurSec) + ' (均 ' + fmtToolDuration(it.avgDurSec) + ')' + errTxt;
+
+    return '<div class="drawer-model-row drawer-tool-row">' +
+      '<div class="drawer-model-top">' +
+        '<span class="drawer-model-name" title="' + escapeHtml(it.name + ' · ' + it.categoryLabel) + '">' +
+          '<span class="model-dot" style="background:' + escapeHtml(color) + '"></span>' +
+          '<span class="drawer-model-name-text">' + escapeHtml(it.name) + '</span>' +
+          '<span class="tool-cat-tag">' + escapeHtml(it.categoryLabel) + '</span>' +
+        '</span>' +
+        '<span class="drawer-model-val"><span>' + escapeHtml(mainVal) + '<span class="share">' + share.toFixed(1) + '%</span></span></span>' +
+      '</div>' +
+      '<div class="drawer-model-bar-bg"><div class="drawer-model-bar-fill" style="width:' + Math.min(100, Math.max(0, share)).toFixed(2) + '%;background:' + escapeHtml(color) + '"></div></div>' +
+      '<div class="drawer-tool-sub-row">' +
+        '<span class="drawer-model-sub" title="' + escapeHtml(subLine) + '">' + escapeHtml(subLine) + '</span>' +
+        '<span class="tool-sr-pill ' + srCls2 + '">' + escapeHtml(srStr) + '</span>' +
+      '</div>' +
+    '</div>';
   }
 
   function renderDrawerToolsSection(tools, hasSubs) {
@@ -182,42 +205,7 @@
 
     var sorted = App.sortToolItemsByMetric(tools.items, metricMode);
     var html = '';
-    for (var j = 0; j < sorted.length; j++) {
-      var it = sorted[j];
-      var color = App.getToolCategory(it.key).color;
-      var share = App.getToolMetricShare(it, metricMode);
-      var mainVal = metricMode === 'tokens'
-        ? fmtCompact(it.totalTokens)
-        : metricMode === 'dur'
-          ? fmtToolDuration(it.totalDurSec)
-          : fmtFull(it.calls) + ' 次';
-      var srStr = it.successRate !== null ? it.successRate.toFixed(1) + '%' : '—';
-      var srCls2 = successRateClass(it.successRate);
-      var errTxt = (it.errorCalls > 0 || it.cancelledCalls > 0)
-        ? (' · 失败 ' + fmtFull(it.errorCalls) + (it.cancelledCalls > 0 ? (' / 取消 ' + fmtFull(it.cancelledCalls)) : ''))
-        : '';
-      var subLine = fmtFull(it.calls) + ' 次 (' + it.callShare.toFixed(1) + '%) · Token ' + fmtCompact(it.totalTokens) +
-        ' · 耗时 ' + fmtToolDuration(it.totalDurSec) + ' (均 ' + fmtToolDuration(it.avgDurSec) + ')' + errTxt;
-
-      html +=
-        '<div class="drawer-model-row drawer-tool-row">' +
-          '<div class="drawer-model-top">' +
-            '<span class="drawer-model-name" title="' + escapeHtml(it.name + ' · ' + it.categoryLabel) + '">' +
-              '<span class="model-dot" style="background:' + escapeHtml(color) + '"></span>' +
-              '<span class="drawer-model-name-text">' + escapeHtml(it.name) + '</span>' +
-              '<span class="tool-cat-tag">' + escapeHtml(it.categoryLabel) + '</span>' +
-            '</span>' +
-            '<span class="drawer-model-val">' +
-              '<span>' + escapeHtml(mainVal) + '<span class="share">' + share.toFixed(1) + '%</span></span>' +
-            '</span>' +
-          '</div>' +
-          '<div class="drawer-model-bar-bg"><div class="drawer-model-bar-fill" style="width:' + Math.min(100, Math.max(0, share)).toFixed(2) + '%;background:' + escapeHtml(color) + '"></div></div>' +
-          '<div class="drawer-tool-sub-row">' +
-            '<span class="drawer-model-sub" title="' + escapeHtml(subLine) + '">' + escapeHtml(subLine) + '</span>' +
-            '<span class="tool-sr-pill ' + srCls2 + '">' + escapeHtml(srStr) + '</span>' +
-          '</div>' +
-        '</div>';
-    }
+    for (var j = 0; j < sorted.length; j++) html += buildDrawerToolRowHtml(sorted[j], metricMode);
     dom.drawerToolBreakdown.innerHTML = html;
   }
 
@@ -236,22 +224,13 @@
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       lines.push([
-        r.name,
-        r.categoryLabel,
-        r.calls,
-        r.callShare.toFixed(1) + '%',
-        r.okCalls,
-        r.errorCalls,
-        r.cancelledCalls,
+        r.name, r.categoryLabel, r.calls, r.callShare.toFixed(1) + '%',
+        r.okCalls, r.errorCalls, r.cancelledCalls,
         r.successRate !== null ? r.successRate.toFixed(1) + '%' : '—',
-        r.totalDurSec.toFixed(2),
-        r.durShare.toFixed(1) + '%',
+        r.totalDurSec.toFixed(2), r.durShare.toFixed(1) + '%',
         r.avgDurSec !== null ? r.avgDurSec.toFixed(2) : '—',
-        r.totalTokens,
-        r.tokenShare.toFixed(1) + '%',
-        r.input,
-        r.cacheRead,
-        r.output
+        r.totalTokens, r.tokenShare.toFixed(1) + '%',
+        r.input, r.cacheRead, r.output
       ].map(csvCell).join(','));
     }
     App.downloadCsvLines(lines, 'antigravity-tools', '已导出 ' + App.fmtFull(rows.length) + ' 种工具汇总');

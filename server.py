@@ -8,6 +8,9 @@ and hot-reload coordination to the modular `server_core/` package.
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +23,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 import collect as initial_collect_module  # noqa: E402
+from server_core import api as sapi  # noqa: E402
 from server_core import pricing as spricing  # noqa: E402
 from server_core import support as sup  # noqa: E402
 from server_core.handler import (  # noqa: E402
@@ -40,12 +44,36 @@ COLLECT_PATH = BASE_DIR / "collect.py"
 COLLECTOR_SUBMODULE_ORDER = sup.COLLECTOR_SUBMODULE_ORDER
 API_RESPONSE_CACHE = sup.API_RESPONSE_CACHE
 
-_RUNTIME = CollectRuntime(
+
+class _CompatRuntime(CollectRuntime):
+    """Single runtime binding server-module patch points into CollectRuntime for tests & CLI."""
+
+    @property
+    def base_dir(self) -> Path:  # type: ignore[override]
+        return BASE_DIR
+
+    @base_dir.setter
+    def base_dir(self, _value: Path) -> None:
+        pass
+
+    def get_module_and_sig(self) -> tuple[Any, tuple[tuple[str, int, int], ...] | None]:
+        return _get_module_and_sig()
+
+    def get_run_collect(self, *, sleep_fn: Any = time.sleep, on_swap: Any = None) -> Any:
+        _ = on_swap
+        return _get_run_collect(sleep_fn=sleep_fn)
+
+    def sync_live_pricing(self, families: list[str]) -> dict[str, Any]:
+        return spricing.sync_live_pricing(families)
+
+
+_RUNTIME = _CompatRuntime(
     base_dir=BASE_DIR,
     collect_path=COLLECT_PATH,
     initial_module=initial_collect_module,
     app_id=APP_ID,
 )
+_COMPAT_RUNTIME = _RUNTIME
 
 SYNC_LOCK = _RUNTIME.sync_lock
 PRICING_SYNC_LOCK = _RUNTIME.pricing_sync_lock
@@ -61,13 +89,11 @@ def configure_stdio() -> None:
         configure_fn()
         return
     for stream in (sys.stdout, sys.stderr):
-        if stream is None:
-            continue
-        reconfigure = getattr(stream, "reconfigure", None)
+        reconfigure = getattr(stream, "reconfigure", None) if stream is not None else None
         if callable(reconfigure):
             try:
                 reconfigure(encoding="utf-8", errors="replace")
-            except Exception:
+            except (OSError, ValueError):
                 pass
 
 
@@ -87,48 +113,17 @@ def _sync_module_globals(new_mod: Any, new_sig: tuple[tuple[str, int, int], ...]
 
 
 def _get_run_collect(*, sleep_fn: Any = time.sleep) -> Any:
-    """Hot-reload `collect.py` + `collector/*.py` atomically and return `run_collect`."""
+    """Hot-reload `collect.py` + `collector/**/*.py` atomically and return `run_collect`."""
     _RUNTIME.collect_path = COLLECT_PATH
     _RUNTIME.collect_module = _COLLECT_MODULE
     _RUNTIME.collect_stat_sig = _COLLECT_STAT_SIG
-    return _RUNTIME.get_run_collect(sleep_fn=sleep_fn, on_swap=_sync_module_globals)
-
-
-class _CompatRuntime(CollectRuntime):
-    """Thin adapter binding server-module patch points into CollectRuntime for tests & CLI."""
-
-    @property
-    def base_dir(self) -> Path:  # type: ignore[override]
-        return BASE_DIR
-
-    @base_dir.setter
-    def base_dir(self, _value: Path) -> None:
-        pass
-
-    def get_module_and_sig(self) -> tuple[Any, tuple[tuple[str, int, int], ...] | None]:
-        return _get_module_and_sig()
-
-    def get_run_collect(self, *, sleep_fn: Any = time.sleep, on_swap: Any = None) -> Any:
-        return _get_run_collect(sleep_fn=sleep_fn)
-
-    def sync_live_pricing(self, families: list[str]) -> dict[str, Any]:
-        return spricing.sync_live_pricing(families)
-
-
-_COMPAT_RUNTIME = _CompatRuntime(
-    base_dir=BASE_DIR,
-    collect_path=COLLECT_PATH,
-    initial_module=initial_collect_module,
-    app_id=APP_ID,
-)
-_COMPAT_RUNTIME.sync_lock = SYNC_LOCK
-_COMPAT_RUNTIME.pricing_sync_lock = PRICING_SYNC_LOCK
+    return CollectRuntime.get_run_collect(_RUNTIME, sleep_fn=sleep_fn, on_swap=_sync_module_globals)
 
 
 class DashboardHandler(_BaseDashboardHandler):
     """Default handler wired to this module's runtime instance."""
 
-    default_runtime = _COMPAT_RUNTIME
+    default_runtime = _RUNTIME
 
     def _sleep_fn(self) -> Any:
         return time.sleep
@@ -143,39 +138,122 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", default=None, help="Optional output directory for data files (default: ./data)")
     parser.add_argument("--no-browser", action="store_true", help="Do not automatically open the dashboard in a web browser.")
     parser.add_argument(
-        "--no-offline",
-        "--sqlite-only",
-        dest="no_offline",
+        "--sync-on-start",
         action="store_true",
-        help="Skip writing offline data.js / data.json bundles during /api/sync (SQLite only).",
+        help="Run an in-process incremental sync after binding the port and before opening the browser.",
+    )
+    parser.add_argument(
+        "--allow-missing-default-root",
+        action="store_true",
+        help="With --sync-on-start, launch in empty mode if the default Antigravity data directory does not exist.",
     )
     return parser.parse_args(argv)
+
+
+def _handle_startup_sync_error(exc: Exception, args: argparse.Namespace) -> bool:
+    """Return True to continue in empty mode, or log error and return False to abort startup."""
+    if isinstance(exc, FileNotFoundError) and args.allow_missing_default_root and not args.root:
+        if sys.stdout is not None:
+            print(
+                "[提示] 暂未检测到本地 Antigravity 会话目录（~/.gemini/antigravity*），"
+                "跳过初始采集并以空面板模式启动服务。",
+                flush=True,
+            )
+        return True
+    if sys.stderr is not None:
+        print(f"[错误] 初始采集失败: {exc}", file=sys.stderr)
+    return False
+
+
+def _run_startup_sync(httpd: DashboardHTTPServer, args: argparse.Namespace) -> bool:
+    """Execute one in-process incremental sync right after binding the port (avoids a second Python spawn)."""
+    if sys.stdout is not None:
+        print("[信息] 正在执行初始增量同步...", flush=True)
+    collect_kwargs: dict[str, Any] = {
+        "root": args.root,
+        "out": httpd.out_dir,
+        "verbose": False,
+        "use_cache": True,
+    }
+    t0 = time.perf_counter()
+    with _RUNTIME.sync_lock:
+        try:
+            stats = _get_run_collect()(**collect_kwargs)
+        except Exception as exc:
+            return _handle_startup_sync_error(exc, args)
+        duration_ms = int(round((time.perf_counter() - t0) * 1000))
+        payload, elapsed_ms = sapi.finalize_sync_response(
+            stats,
+            sync_mode="incremental",
+            duration_ms=duration_ms,
+            out_dir=httpd.out_dir,
+            get_module_and_sig=_get_module_and_sig,
+        )
+        httpd.last_sync_elapsed_ms = elapsed_ms
+        _RUNTIME.last_sync_elapsed_ms = elapsed_ms
+    if sys.stdout is not None:
+        print(
+            f"[信息] 初始增量同步完成：records={payload['records']}, elapsed={elapsed_ms}ms, "
+            f"cache={payload['cache_hits']}/{payload['cache_misses']}",
+            flush=True,
+        )
+    return True
+
+
+def _open_browser_quietly(url: str) -> None:
+    try:
+        if sys.platform.startswith(("linux", "freebsd", "openbsd")):
+            has_gui = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+            if not has_gui:
+                if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+                    for wsl_opener in ("wslview", "explorer.exe"):
+                        exe = shutil.which(wsl_opener)
+                        if exe:
+                            subprocess.Popen(
+                                [exe, url],
+                                stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                            )
+                            return
+                return
+        webbrowser.open(url)
+    except Exception:
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
     configure_stdio()
     args = parse_args(argv)
-    out_dir = Path(args.out).expanduser().resolve() if args.out else (BASE_DIR / "data").resolve()
+    if not (0 <= int(args.port) <= 65535):
+        if sys.stderr is not None:
+            print(f"[错误] 无效端口 {args.port}（允许范围 0-65535）", file=sys.stderr)
+        return 1
+    raw_out = os.path.expanduser(args.out) if (args.out and str(args.out).startswith("~")) else args.out
+    out_dir = Path(raw_out).resolve() if raw_out else (BASE_DIR / "data").resolve()
     try:
         httpd = DashboardHTTPServer(
             ("127.0.0.1", args.port),
             DashboardHandler,
             root_dir=args.root,
             out_dir=out_dir,
-            write_offline=not args.no_offline,
-            runtime=_COMPAT_RUNTIME,
+            runtime=_RUNTIME,
         )
-    except OSError as exc:
+    except (OSError, OverflowError, ValueError) as exc:
         if sys.stderr is not None:
             print(f"[错误] 无法监听 127.0.0.1:{args.port}（端口可能已被占用）: {exc}", file=sys.stderr)
         return 1
 
-    url = f"http://127.0.0.1:{httpd.server_address[1]}/index.html"
+    if args.sync_on_start and not _run_startup_sync(httpd, args):
+        httpd.server_close()
+        return 1
+
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     if sys.stdout is not None:
         print(f"Antigravity Token Dashboard 本地服务已启动: {url}")
         print("按 Ctrl+C 或关闭窗口停止服务。")
     if not args.no_browser:
-        timer = threading.Timer(0.25, lambda: webbrowser.open(url))
+        timer = threading.Timer(0.25, lambda: _open_browser_quietly(url))
         timer.daemon = True
         timer.start()
     try:

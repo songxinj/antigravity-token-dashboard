@@ -3,6 +3,8 @@
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
 
+  var activeCatCard = null;
+
   function esc(v) {
     return App.escapeHtml(String(v));
   }
@@ -37,7 +39,6 @@
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
       }
     }
-
     if (dom.toolsBadge) {
       dom.toolsBadge.textContent = fmtFull(tools.activeTools) + ' 种工具 · ' + fmtCompact(tools.totalCalls) + ' 次调用';
       dom.toolsBadge.title = '当前筛选范围内共调用 ' + fmtFull(tools.activeTools) + ' 种工具，累计 ' + fmtFull(tools.totalCalls) + ' 次';
@@ -47,46 +48,31 @@
     var tokDual = dualParts(tools.totalTokens);
     var tokPct = agg.totalTokens > 0 ? ((tools.totalTokens / agg.totalTokens) * 100).toFixed(1) + '%' : '0.0%';
     var srText = tools.successRate !== null ? tools.successRate.toFixed(1) + '%' : '—';
-    var srCls = App.toolSuccessRateClass(tools.successRate);
     var avgPerConv = tools.activeConvs > 0 ? (tools.totalCalls / tools.activeConvs).toFixed(1) : '0';
 
     if (dom.toolsValCalls) dom.toolsValCalls.textContent = callsDual.compact;
     if (dom.toolsSubCalls) {
-      dom.toolsSubCalls.textContent = tools.totalCalls > 0
-        ? ((callsDual.same ? '' : (callsDual.full + ' 次 · ')) + '均每会话 ' + avgPerConv + ' 次')
-        : '当前筛选范围无工具调用';
+      dom.toolsSubCalls.textContent = tools.totalCalls > 0 ? ((callsDual.same ? '' : (callsDual.full + ' 次 · ')) + '均每会话 ' + avgPerConv + ' 次') : '当前筛选范围无工具调用';
     }
     if (dom.toolsValSuccess) {
       dom.toolsValSuccess.textContent = srText;
-      dom.toolsValSuccess.className = 'speed-stat-v tabular-nums tools-rate-val ' + srCls;
+      dom.toolsValSuccess.className = 'speed-stat-v tabular-nums tools-rate-val ' + App.toolSuccessRateClass(tools.successRate);
     }
     if (dom.toolsSubSuccess) {
       dom.toolsSubSuccess.textContent = tools.totalCalls > 0
-        ? ('成功 ' + fmtFull(tools.okCalls) + ' · 失败 ' + fmtFull(tools.errorCalls) +
-          (tools.cancelledCalls > 0 ? (' · 取消 ' + fmtFull(tools.cancelledCalls)) : ''))
+        ? ('成功 ' + fmtFull(tools.okCalls) + ' · 失败 ' + fmtFull(tools.errorCalls) + (tools.cancelledCalls > 0 ? (' · 取消 ' + fmtFull(tools.cancelledCalls)) : ''))
         : '—';
     }
     if (dom.toolsValDur) dom.toolsValDur.textContent = tools.totalCalls > 0 ? dur(tools.totalDurSec) : '—';
-    if (dom.toolsSubDur) {
-      dom.toolsSubDur.textContent = tools.avgDurSec !== null ? ('平均每次 ' + dur(tools.avgDurSec)) : '—';
-    }
+    if (dom.toolsSubDur) dom.toolsSubDur.textContent = tools.avgDurSec !== null ? ('平均每次 ' + dur(tools.avgDurSec)) : '—';
     if (dom.toolsValTokens) dom.toolsValTokens.textContent = tokDual.compact;
     if (dom.toolsSubTokens) {
-      dom.toolsSubTokens.textContent = tools.totalTokens > 0
-        ? ((tokDual.same ? '' : (tokDual.full + ' · ')) + '占总 Token ' + tokPct)
-        : '按触发轮次均摊归因';
+      dom.toolsSubTokens.textContent = tools.totalTokens > 0 ? ((tokDual.same ? '' : (tokDual.full + ' · ')) + '占总 Token ' + tokPct) : '按触发轮次均摊归因';
     }
   }
 
-  var activeCatCard = null;
-
-  function renderCategoryGrid(cats, metric) {
-    var dom = App.dom;
-    var activeCat = App.state.toolsCategory;
+  function syncCategoryMixHeader(dom, cats, activeCat, metric) {
     var labels = App.TOOLS_METRIC_LABELS || { calls: '调用次数', tokens: 'Token 用量', dur: '累计耗时' };
-    activeCatCard = null;
-    if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
-
     if (dom.toolsMixSub) {
       if (!cats.length) {
         dom.toolsMixSub.textContent = '当前筛选范围无工具调用';
@@ -98,11 +84,16 @@
         dom.toolsMixSub.textContent = prefix + mLabel + '占比（共 ' + App.fmtFull(cats.length) + ' 类）· 点击分类筛选下方排行';
       }
     }
+    if (dom.toolsCatClearBtn) dom.toolsCatClearBtn.hidden = !activeCat;
+  }
 
-    if (dom.toolsCatClearBtn) {
-      dom.toolsCatClearBtn.hidden = !activeCat;
-    }
+  function renderCategoryGrid(cats, metric) {
+    var dom = App.dom;
+    var activeCat = App.state.toolsCategory;
+    activeCatCard = null;
+    if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
 
+    syncCategoryMixHeader(dom, cats, activeCat, metric);
     if (!dom.toolsCatGrid) return;
     if (!cats.length) {
       dom.toolsCatGrid.classList.remove('has-active');
@@ -122,7 +113,6 @@
       var color = categoryColor(cat.key);
       var isAct = activeCat === cat.key;
       var barW = share > 0 ? Math.min(100, Math.max(1.5, share)) : 0;
-      var subMetric = formatMetricValue(cat, metric);
       html +=
         '<button type="button" class="tools-cat-card' + (isAct ? ' is-active' : '') + '" ' +
           'data-cat-key="' + esc(cat.key) + '" aria-pressed="' + isAct + '" style="--c:' + esc(color) + '">' +
@@ -134,7 +124,7 @@
             '<span class="tools-cat-pct tabular-nums">' + share.toFixed(1) + '%</span>' +
           '</div>' +
           '<div class="tools-cat-meta tabular-nums">' +
-            '<span>' + esc(subMetric) + '</span>' +
+            '<span>' + esc(formatMetricValue(cat, metric)) + '</span>' +
             '<span>' + App.fmtFull(cat.toolCount || 0) + ' 种工具</span>' +
           '</div>' +
           '<span class="tools-cat-bar" aria-hidden="true"><span style="width:' + barW.toFixed(2) + '%"></span></span>' +
@@ -155,7 +145,7 @@
     if (state.toolsCategory && !cats.some(function (c) { return c.key === state.toolsCategory; })) {
       state.toolsCategory = null;
     }
-    state.toolsCategoryMap = {};
+    state.toolsCategoryMap = Object.create(null);
     for (var i = 0; i < cats.length; i++) state.toolsCategoryMap[cats[i].key] = cats[i];
 
     renderSummaryStats(agg, tools, metric);
@@ -174,8 +164,7 @@
   function toggleToolsCategory(catKey) {
     var state = App.state;
     if (!state.agg) return;
-    var next = (!catKey || state.toolsCategory === catKey) ? null : catKey;
-    state.toolsCategory = next;
+    state.toolsCategory = (!catKey || state.toolsCategory === catKey) ? null : catKey;
     state.toolsShowAll = false;
     if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
     renderToolsSection(state.agg);
@@ -203,15 +192,52 @@
     var tools = App.state.agg.tools || App.createEmptyToolsSummary();
     var metric = (App.state.toolsMetricMode === 'tokens' || App.state.toolsMetricMode === 'dur') ? App.state.toolsMetricMode : 'calls';
     App.renderToolsBoard(tools, metric);
-    if (App.dom.toolsBoard) {
-      var rows = App.dom.toolsBoard.querySelectorAll('.tools-tr[data-tool-key]');
-      for (var r = 0; r < rows.length; r++) {
-        if (rows[r].getAttribute('data-tool-key') === key) {
-          rows[r].focus({ preventScroll: true });
-          break;
-        }
+    if (!App.dom.toolsBoard) return;
+    var rows = App.dom.toolsBoard.querySelectorAll('.tools-tr[data-tool-key]');
+    for (var r = 0; r < rows.length; r++) {
+      if (rows[r].getAttribute('data-tool-key') === key) {
+        rows[r].focus({ preventScroll: true });
+        break;
       }
     }
+  }
+
+  function bindCategoryGridEvents(gridEl) {
+    gridEl.addEventListener('click', function (e) {
+      var card = e.target.closest('.tools-cat-card[data-cat-key]');
+      if (card) toggleToolsCategory(card.getAttribute('data-cat-key'));
+    });
+    gridEl.addEventListener('pointerover', function (e) {
+      var card = e.target.closest('.tools-cat-card[data-cat-key]');
+      if (!card || card === activeCatCard) return;
+      activeCatCard = card;
+      showCategoryTooltip(e, card, card.getAttribute('data-cat-key'));
+    });
+    gridEl.addEventListener('pointerout', function (e) {
+      if (!activeCatCard) return;
+      var nextCard = e.relatedTarget && typeof e.relatedTarget.closest === 'function'
+        ? e.relatedTarget.closest('.tools-cat-card[data-cat-key]')
+        : null;
+      if (nextCard !== activeCatCard) {
+        activeCatCard = null;
+        if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
+      }
+    });
+    gridEl.addEventListener('pointermove', function (e) {
+      var card = e.target.closest('.tools-cat-card[data-cat-key]');
+      if (!card) {
+        if (activeCatCard) {
+          activeCatCard = null;
+          if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
+        }
+        return;
+      }
+      if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.move(e.clientX, e.clientY);
+    });
+    gridEl.addEventListener('pointerleave', function () {
+      activeCatCard = null;
+      if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
+    });
   }
 
   function bindToolsInteractions() {
@@ -220,50 +246,9 @@
     if (dom.toolsSection) dom.toolsSection.dataset.toolsBound = '1';
 
     if (dom.toolsCatClearBtn) {
-      dom.toolsCatClearBtn.addEventListener('click', function () {
-        toggleToolsCategory(null);
-      });
+      dom.toolsCatClearBtn.addEventListener('click', function () { toggleToolsCategory(null); });
     }
-
-    if (dom.toolsCatGrid) {
-      dom.toolsCatGrid.addEventListener('click', function (e) {
-        var card = e.target.closest('.tools-cat-card[data-cat-key]');
-        if (card) toggleToolsCategory(card.getAttribute('data-cat-key'));
-      });
-      dom.toolsCatGrid.addEventListener('pointerover', function (e) {
-        var card = e.target.closest('.tools-cat-card[data-cat-key]');
-        if (!card || card === activeCatCard) return;
-        activeCatCard = card;
-        showCategoryTooltip(e, card, card.getAttribute('data-cat-key'));
-      });
-      dom.toolsCatGrid.addEventListener('pointerout', function (e) {
-        if (!activeCatCard) return;
-        var nextCard = e.relatedTarget && typeof e.relatedTarget.closest === 'function'
-          ? e.relatedTarget.closest('.tools-cat-card[data-cat-key]')
-          : null;
-        if (nextCard !== activeCatCard) {
-          activeCatCard = null;
-          if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
-        }
-      });
-      dom.toolsCatGrid.addEventListener('pointermove', function (e) {
-        var card = e.target.closest('.tools-cat-card[data-cat-key]');
-        if (!card) {
-          if (activeCatCard) {
-            activeCatCard = null;
-            if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
-          }
-          return;
-        }
-        if (window.Charts && window.Charts.tooltip) {
-          window.Charts.tooltip.move(e.clientX, e.clientY);
-        }
-      });
-      dom.toolsCatGrid.addEventListener('pointerleave', function () {
-        activeCatCard = null;
-        if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
-      });
-    }
+    if (dom.toolsCatGrid) bindCategoryGridEvents(dom.toolsCatGrid);
 
     if (dom.toolsBoard) {
       dom.toolsBoard.addEventListener('click', function (e) {

@@ -1,14 +1,9 @@
-/* Antigravity Token Dashboard - Sync Health Probe, Auto-Sync Scheduler & Guide Modal */
+/* Antigravity Token Dashboard - Sync Health Probe, Auto-Sync Scheduler, Cross-Tab Broadcast & Guide Modal */
 (function (global) {
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
   var dom = App.dom;
   var state = App.state;
-
-  function isHttpPage() {
-    var proto = window.location ? window.location.protocol : '';
-    return (proto === 'http:' || proto === 'https:') && typeof fetch === 'function';
-  }
 
   function fetchWithTimeout(url, options, timeoutMs) {
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -36,7 +31,7 @@
   }
 
   function probeSyncHealth() {
-    if (!isHttpPage()) {
+    if (typeof fetch !== 'function') {
       state.syncAvailable = false;
       return Promise.resolve(false);
     }
@@ -59,17 +54,23 @@
   }
 
   function setSyncingUI(syncing, mode, silent) {
-    state.isSyncing = !!syncing;
-    if (!dom.syncDataBtn || !dom.syncBtnText) return;
-    dom.syncDataBtn.disabled = !!syncing;
-    if (dom.syncMenuBtn) dom.syncMenuBtn.disabled = !!syncing;
-    dom.syncDataBtn.classList.toggle('is-syncing', !!syncing);
-    dom.syncDataBtn.setAttribute('aria-busy', syncing ? 'true' : 'false');
-    if (syncing) {
-      if (!silent) dom.syncBtnText.textContent = mode === 'full' ? '全量重建中…' : '同步中…';
-    } else {
-      dom.syncBtnText.textContent = '同步数据';
+    var active = !!syncing;
+    state.isSyncing = active;
+    if (dom.emptySyncBtn) {
+      dom.emptySyncBtn.disabled = active;
+      dom.emptySyncBtn.classList.toggle('is-syncing', active);
+      dom.emptySyncBtn.setAttribute('aria-busy', active ? 'true' : 'false');
     }
+    if (!dom.syncDataBtn || !dom.syncBtnText) return;
+    dom.syncDataBtn.disabled = active;
+    if (dom.syncMenuBtn) dom.syncMenuBtn.disabled = active;
+    dom.syncDataBtn.classList.toggle('is-syncing', active);
+    dom.syncDataBtn.setAttribute('aria-busy', active ? 'true' : 'false');
+    if (!active) {
+      dom.syncBtnText.textContent = '同步数据';
+      return;
+    }
+    if (!silent) dom.syncBtnText.textContent = mode === 'full' ? '全量重建中…' : '同步中…';
   }
 
   function openSyncGuideModal() {
@@ -115,6 +116,36 @@
     try {
       localStorage.setItem(App.AUTO_SYNC_STORAGE_KEY, String(sec));
     } catch (e) {}
+  }
+
+  function broadcastSyncCompletion(dataVersion, doneAt) {
+    try {
+      if (!App.SYNC_BROADCAST_STORAGE_KEY || typeof localStorage === 'undefined') return;
+      localStorage.setItem(App.SYNC_BROADCAST_STORAGE_KEY, JSON.stringify({
+        at: doneAt || Date.now(),
+        ver: dataVersion ? String(dataVersion) : ''
+      }));
+    } catch (e) {}
+  }
+
+  function bindCrossTabSyncListener() {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    window.addEventListener('storage', function (e) {
+      if (!e || e.key !== App.SYNC_BROADCAST_STORAGE_KEY || !e.newValue) return;
+      var msg = null;
+      try { msg = JSON.parse(e.newValue); } catch (err) { return; }
+      if (!msg || typeof msg !== 'object') return;
+      if (typeof msg.at === 'number' && msg.at > state.lastSyncDoneAt) {
+        state.lastSyncDoneAt = msg.at;
+        if (state.autoSyncSec > 0 && state.syncAvailable && !document.hidden && !state.isSyncing) {
+          scheduleNextAutoSync();
+        }
+      }
+      var nextVer = msg.ver ? String(msg.ver) : '';
+      if (nextVer && state.raw && nextVer !== String(state.dataVersion || '') && typeof App.handleDataVersionDrift === 'function') {
+        App.handleDataVersionDrift(nextVer);
+      }
+    });
   }
 
   function stopAutoSyncTimer() {
@@ -184,21 +215,13 @@
       return;
     }
 
-    if (!isHttpPage()) {
-      stopAutoSyncTimer();
-      state.autoSyncSec = 0;
-      syncAutoSyncUI();
-      App.showToast('自动同步需通过本地服务（refresh.bat）打开看板', true);
-      return;
-    }
-
     var ensureHealth = state.syncAvailable ? Promise.resolve(true) : probeSyncHealth();
     ensureHealth.then(function (ok) {
       if (!ok) {
         stopAutoSyncTimer();
         state.autoSyncSec = 0;
         syncAutoSyncUI();
-        App.showToast('未连接本地同步服务，请通过 refresh.bat 启动后再开启自动同步', true);
+        App.showToast('未连接本地同步服务，请通过 refresh.bat / bash refresh.sh 启动后再开启自动同步', true);
         return;
       }
       state.autoSyncSec = validSec;
@@ -227,7 +250,6 @@
     }
   }
 
-  App.isHttpPage = isHttpPage;
   App.fetchWithTimeout = fetchWithTimeout;
   App.probeSyncHealth = probeSyncHealth;
   App.setSyncingUI = setSyncingUI;
@@ -235,6 +257,8 @@
   App.closeSyncGuideModal = closeSyncGuideModal;
   App.readSavedAutoSyncSec = readSavedAutoSyncSec;
   App.saveAutoSyncSec = saveAutoSyncSec;
+  App.broadcastSyncCompletion = broadcastSyncCompletion;
+  App.bindCrossTabSyncListener = bindCrossTabSyncListener;
   App.stopAutoSyncTimer = stopAutoSyncTimer;
   App.syncAutoSyncUI = syncAutoSyncUI;
   App.scheduleNextAutoSync = scheduleNextAutoSync;

@@ -26,12 +26,7 @@
 }
 
 /* 同卡双 Tab（会话排行 | 模型汇总） */
-.table-tabs {
-  padding: 3px;
-  border-radius: 10px;
-  gap: 3px;
-}
-
+.table-tabs { padding: 3px; border-radius: 10px; gap: 3px; }
 .table-tabs .table-tab {
   display: inline-flex;
   align-items: center;
@@ -42,15 +37,8 @@
   font-size: 13px;
   font-weight: 550;
 }
-
-.table-tabs .table-tab.active {
-  font-weight: 650;
-  color: var(--accent);
-}
-
-html[data-theme="dark"] .table-tabs .table-tab.active {
-  color: var(--focus);
-}
+.table-tabs .table-tab.active { font-weight: 650; color: var(--accent); }
+html[data-theme="dark"] .table-tabs .table-tab.active { color: var(--focus); }
 
 .tab-count {
   display: inline-flex;
@@ -67,26 +55,13 @@ html[data-theme="dark"] .table-tabs .table-tab.active {
   color: var(--muted);
   transition: background-color 0.15s ease, color 0.15s ease;
 }
-
-html[data-theme="dark"] .tab-count {
-  background: rgba(255, 255, 255, 0.10);
-}
-
-.table-tab.active .tab-count {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-html[data-theme="dark"] .table-tab.active .tab-count {
-  background: rgba(165, 139, 249, 0.22);
-  color: var(--focus);
-}
+html[data-theme="dark"] .tab-count { background: rgba(255, 255, 255, 0.10); }
+.table-tab.active .tab-count { background: var(--accent-soft); color: var(--accent); }
+html[data-theme="dark"] .table-tab.active .tab-count { background: rgba(165, 139, 249, 0.22); color: var(--focus); }
 
 #convTablePanel[hidden],
 #modelTablePanel[hidden],
-#toolTablePanel[hidden] {
-  display: none;
-}
+#toolTablePanel[hidden] { display: none; }
 
 #convTablePanel,
 #modelTablePanel,
@@ -96,36 +71,11 @@ html[data-theme="dark"] .table-tab.active .tab-count {
   gap: 12px;
   transition: opacity 0.16s ease;
 }
-
-#convTablePanel.is-loading .table-wrap {
-  opacity: 0.62;
-  pointer-events: none;
-}
-
-.model-table-foot {
-  padding-top: 2px;
-}
-
-.table-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-icon {
-  position: absolute;
-  left: 11px;
-  color: var(--muted);
-  pointer-events: none;
-}
-
+#convTablePanel.is-loading .table-wrap { opacity: 0.62; pointer-events: none; }
+.model-table-foot { padding-top: 2px; }
+.table-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.search-box { position: relative; display: flex; align-items: center; }
+.search-icon { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
 .search-input {
   width: 280px;
   max-width: 72vw;
@@ -139,21 +89,9 @@ html[data-theme="dark"] .table-tab.active .tab-count {
   outline: none;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-
-.search-input::placeholder {
-  color: var(--muted);
-  opacity: 0.85;
-}
-
-.search-input:hover {
-  border-color: var(--border-strong);
-}
-
-.search-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
+.search-input::placeholder { color: var(--muted); opacity: 0.85; }
+.search-input:hover { border-color: var(--border-strong); }
+.search-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .search-clear {
   position: absolute;
   right: 7px;
@@ -170,15 +108,8 @@ html[data-theme="dark"] .table-tab.active .tab-count {
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
-
-.search-clear:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.search-clear[hidden] {
-  display: none;
-}
+.search-clear:hover { background: var(--surface-hover); color: var(--text); }
+.search-clear[hidden] { display: none; }
 
 /* 桌面端使用 overflow-x: clip 以保留视口级 sticky 表头；窄视口 (<=1200px) 在 nav-responsive.css 切为内部滚动容器 */
 .table-wrap {
