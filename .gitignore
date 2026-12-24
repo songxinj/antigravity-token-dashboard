@@ -1,5 +1,5 @@
 # Local personal token usage data & incremental cache (DO NOT share or commit)
-data/
+/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
