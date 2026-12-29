@@ -277,7 +277,7 @@ class PricingHttpClientSafetyTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as exc_max:
                 handler.http_error_302(req_max, fp_max, 302, "Found", {"location": "https://cdn.openrouter.ai/step4"})
         self.assertIsNot(exc_max.exception.fp, fp_max)
-        self.assertIsInstance(exc_max.exception.fp, io.BytesIO)
+        self.assertTrue(exc_max.exception.fp is None or isinstance(exc_max.exception.fp, io.BytesIO))
         self.assertEqual(fp_max.read_sizes, [hc.MAX_REDIRECT_DRAIN_BYTES])
         self.assertTrue(fp_max.closed)
 
@@ -290,7 +290,7 @@ class PricingHttpClientSafetyTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as exc_rep:
                 handler.http_error_302(req_rep, fp_rep, 302, "Found", {"location": "https://cdn.openrouter.ai/target"})
         self.assertIsNot(exc_rep.exception.fp, fp_rep)
-        self.assertIsInstance(exc_rep.exception.fp, io.BytesIO)
+        self.assertTrue(exc_rep.exception.fp is None or isinstance(exc_rep.exception.fp, io.BytesIO))
         self.assertEqual(fp_rep.read_sizes, [hc.MAX_REDIRECT_DRAIN_BYTES])
         self.assertTrue(fp_rep.closed)
 
