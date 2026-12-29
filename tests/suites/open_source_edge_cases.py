@@ -113,6 +113,30 @@ class OpenSourceEdgeCaseTests(unittest.TestCase):
                     msg=f"Potential personal user path leaked in {p}: {m.group(0)!r}",
                 )
 
+        # Cross-OS mock guard: tests patching os.name="nt" and asserting creationflags must patch Windows flags with create=True
+        for test_py in sorted((ROOT_DIR / "tests").rglob("*.py")):
+            if "__pycache__" in test_py.parts:
+                continue
+            tsrc = test_py.read_text("utf-8")
+            ttree = ast.parse(tsrc, filename=str(test_py), feature_version=(3, 9))
+            for fn in (n for n in ast.walk(ttree) if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")):
+                seg = ast.get_source_segment(tsrc, fn) or ""
+                if (
+                    'patch.object(os, "name", "nt")' in seg
+                    and "creationflags" in seg
+                    and "CREATE_NEW_PROCESS_GROUP" in seg
+                ):
+                    self.assertIn(
+                        'patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP"',
+                        seg,
+                        msg=f"{test_py.name}:{fn.name} must mock CREATE_NEW_PROCESS_GROUP with create=True for POSIX CI",
+                    )
+                    self.assertIn(
+                        "create=True",
+                        seg,
+                        msg=f"{test_py.name}:{fn.name} must pass create=True when mocking Windows subprocess flags",
+                    )
+
     def test_pricing_https_proxy_tunnel_sni_and_ssrf_enforcement(self) -> None:
         """HTTPS_PROXY connects to proxy port, tunnels CONNECT, verifies upstream SNI, and blocks SSRF."""
         connect_targets: list[tuple[str, int]] = []

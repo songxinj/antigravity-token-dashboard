@@ -18,7 +18,7 @@ from tests.helpers.db_fixtures import http_request
 class ServerPricingBase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.out_dir = Path(self.tmp_dir.name) / "data"
+        self.out_dir = (Path(self.tmp_dir.name) / "data").resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.httpd = server.DashboardHTTPServer(
             ("127.0.0.1", 0),

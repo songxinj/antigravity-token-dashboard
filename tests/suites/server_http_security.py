@@ -23,7 +23,7 @@ class ServerHttpBase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.out_dir = Path(self.tmp_dir.name) / "data"
+        self.out_dir = (Path(self.tmp_dir.name) / "data").resolve()
         self.out_dir.mkdir(parents=True, exist_ok=True)
         sample_payload = {
             "generated_at": "2026-11-26T22:00:00+08:00",
