@@ -38,9 +38,9 @@ Launch in 30 seconds and analyze usage and estimated costs on your machine.
 
 ## Screenshots
 
-| Workspace Leaderboard · Activity Heatmap · Speed | Dark Theme · Detail Drawer · Subagent & Compaction |
+| Workspace Leaderboard · Activity Heatmap · Speed & TTFT | Detail Drawer · Subagent & Compaction Tracking |
 | :---: | :---: |
-| ![Workspace leaderboard, activity heatmap, and output speed](docs/screenshots/dashboard-analytics.png) | ![Dark theme conversation detail drawer](docs/screenshots/dashboard-dark-drawer.png) |
+| ![Workspace leaderboard, activity heatmap, output speed, and TTFT](docs/screenshots/dashboard-analytics.png) | ![Light theme conversation detail drawer](docs/screenshots/dashboard-drawer.png) |
 
 <details>
 <summary>Expand full-page screenshot (Light Theme)</summary>
@@ -49,6 +49,12 @@ Launch in 30 seconds and analyze usage and estimated costs on your machine.
 ![Antigravity Token Dashboard light theme full preview](docs/screenshots/dashboard-light.png)
 
 </details>
+
+### Dark Theme Preview
+
+| Dark Theme · Overview & Cost Analytics | Dark Theme · Detail Drawer · Subagent & Compaction |
+| :---: | :---: |
+| ![Dark theme overview and cost analytics](docs/screenshots/dashboard-dark-overview.png) | ![Dark theme conversation detail drawer](docs/screenshots/dashboard-dark-drawer.png) |
 
 ---
 

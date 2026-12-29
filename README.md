@@ -38,9 +38,9 @@
 
 ## 界面预览
 
-| 工作区排行 · 活跃热力图 · 输出速度 | 深色主题 · 会话抽屉 · 子代理与压缩追踪 |
+| 工作区排行 · 活跃热力图 · 输出速度与首字延迟 | 会话抽屉 · 子代理与上下文压缩追踪 |
 | :---: | :---: |
-| ![工作区排行、活跃热力图与输出速度](docs/screenshots/dashboard-analytics.png) | ![深色主题会话详情抽屉](docs/screenshots/dashboard-dark-drawer.png) |
+| ![工作区排行、活跃热力图、输出速度与首字延迟](docs/screenshots/dashboard-analytics.png) | ![浅色主题会话详情抽屉](docs/screenshots/dashboard-drawer.png) |
 
 <details>
 <summary>展开查看完整页面长截图（浅色主题）</summary>
@@ -49,6 +49,12 @@
 ![Antigravity Token Dashboard 浅色主题完整界面预览](docs/screenshots/dashboard-light.png)
 
 </details>
+
+### 深色主题预览
+
+| 深色主题 · 概览与费用分析 | 深色主题 · 会话抽屉 · 子代理与压缩追踪 |
+| :---: | :---: |
+| ![深色主题概览与费用分析](docs/screenshots/dashboard-dark-overview.png) | ![深色主题会话详情抽屉](docs/screenshots/dashboard-dark-drawer.png) |
 
 ---
 
