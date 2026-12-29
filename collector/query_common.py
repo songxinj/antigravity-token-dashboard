@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
-from zoneinfo import ZoneInfoNotFoundError
-
 from collector.queries.filters import (
     API_VERSION,
     DEFAULT_PAGE_SIZE,

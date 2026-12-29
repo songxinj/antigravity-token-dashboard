@@ -30,7 +30,8 @@ html[data-theme="dark"] {
   --glass-popover: #171b27;
   --glass-border: rgba(255, 255, 255, 0.085);
   --glass-border-hover: rgba(157, 140, 255, 0.24);
-  --glass-blur: blur(20px) saturate(150%);
+  --glass-blur: blur(20px) saturate(115%);
+  --panel-wash: linear-gradient(110deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 55%, color-mix(in srgb, var(--c-input) 4%, transparent));
 
   --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.45), 0 18px 40px -22px rgba(0, 0, 0, 0.85);
   --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 6px rgba(0, 0, 0, 0.45), 0 24px 48px -22px rgba(0, 0, 0, 0.92);
@@ -43,7 +44,6 @@ html[data-theme="dark"] {
 
   --accent: #a58bf9;
   --accent-strong: #7c5cf0;
-  --accent-2: #38bdf8;
   --accent-soft: rgba(165, 139, 249, 0.15);
   --accent-ring: rgba(165, 139, 249, 0.42);
   --accent-grad: linear-gradient(135deg, #a78bfa 0%, #818cf8 48%, #38bdf8 100%);
@@ -54,22 +54,35 @@ html[data-theme="dark"] {
 
   --radius-lg: 16px;
   --radius-md: 12px;
-  --radius-sm: 8px;
+
+  /* 统一 z-index 层级体系（分离 .topbar 局部弹层 5/10/20 与顶层浮层 95/100/115/120/140） */
+  --z-bg: -1;
+  --z-local-base: 0;
+  --z-local-raise: 1;
+  --z-sticky: 2;
+  --z-topbar-hint: 5;
+  --z-topbar-popover: 10;
+  --z-topbar-menu: 20;
+  --z-dock: 35;
+  --z-info-popover: 50;
+  --z-topbar: 60;
+  --z-drawer-backdrop: 95;
+  --z-drawer: 100;
+  --z-modal-backdrop: 115;
+  --z-modal: 120;
+  --z-toast: 140;
 
   --danger: #f4727e;
   --warn: #f2ba50;
-  --c-total: #a58bf9;
-  --c-input: #51b7fe;
-  --c-cache: #a58bf9;
-  --c-output: #f4727e;
-  --c-requests: #35d298;
-  --c-convs: #f2ba50;
-  --c-rate: #2dd3c0;
+  --c-total: #a99afa;
+  --c-input: #69b6ef;
+  --c-cache: #a597e7;
+  --c-output: #ef8fa2;
+  --c-requests: #57c6aa;
+  --c-convs: #e7b873;
+  --c-rate: #5bc9c4;
   --c-avg: #8f96a6;
-  --c-speed: #fb923c;
-  --cyan: #2dd3c0;
-  --violet: #a58bf9;
-  --pink: #f4727e;
+  --c-speed: #69b6ef;
 
   /* 鲜明深邃极光背景 */
   --aurora:
@@ -77,7 +90,6 @@ html[data-theme="dark"] {
     radial-gradient(840px 560px at 94% 2%, rgba(56, 189, 248, 0.16), transparent 62%),
     radial-gradient(900px 680px at 52% 110%, rgba(45, 212, 191, 0.11), transparent 60%);
   --grid-pattern-color: rgba(255, 255, 255, 0.075);
-  --sidebar-w: 204px;
 }
 
 html[data-theme="light"] {
@@ -101,15 +113,15 @@ html[data-theme="light"] {
   --row-hover: rgba(15, 23, 42, 0.032);
   --row-selected: rgba(99, 102, 241, 0.08);
 
-  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.68));
+  --glass-bg: linear-gradient(165deg, rgba(255, 255, 255, .96), rgba(251, 252, 255, .91));
   --glass-strong: rgba(255, 255, 255, 0.82);
   --glass-popover: #ffffff;
   --glass-border: rgba(255, 255, 255, 0.88);
   --glass-border-hover: rgba(124, 58, 237, 0.30);
-  --glass-blur: blur(18px) saturate(160%);
+  --glass-blur: blur(18px) saturate(110%);
 
-  --shadow-card: 0 0 0 1px rgba(30, 27, 75, 0.055), 0 10px 28px -14px rgba(76, 56, 178, 0.18);
-  --shadow-card-hover: 0 0 0 1px rgba(108, 92, 231, 0.14), 0 16px 36px -16px rgba(76, 56, 178, 0.24);
+  --shadow-card: 0 0 0 1px rgba(52, 65, 106, .07), 0 6px 20px -10px rgba(49, 61, 101, .12);
+  --shadow-card-hover: 0 0 0 1px rgba(108, 92, 231, .10), 0 10px 26px -12px rgba(49, 61, 101, .18);
   --shadow-popover: 0 18px 42px -12px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.06);
 
   --text: #0f172a;
@@ -119,7 +131,6 @@ html[data-theme="light"] {
 
   --accent: #6c5ce7;
   --accent-strong: #5b4bd6;
-  --accent-2: #0ea5e9;
   --accent-soft: rgba(108, 92, 231, 0.10);
   --accent-ring: rgba(108, 92, 231, 0.34);
   --accent-grad: linear-gradient(135deg, #7c3aed 0%, #6366f1 52%, #0ea5e9 100%);
@@ -130,28 +141,21 @@ html[data-theme="light"] {
 
   --radius-lg: 16px;
   --radius-md: 12px;
-  --radius-sm: 8px;
 
   --danger: #e04556;
   --warn: #d98218;
-  --c-total: #7c3aed;
-  --c-input: #38bdf8;
-  --c-cache: #a78bfa;
-  --c-output: #f43f5e;
-  --c-requests: #10b981;
-  --c-convs: #f59e0b;
-  --c-rate: #14b8a6;
+  --c-total: #7961df;
+  --c-input: #509fde;
+  --c-cache: #9685df;
+  --c-output: #df778e;
+  --c-requests: #309e8b;
+  --c-convs: #ca9050;
+  --c-rate: #319caa;
   --c-avg: #71717a;
-  --c-speed: #f97316;
-  --cyan: #14b8a6;
-  --violet: #a78bfa;
-  --pink: #f43f5e;
+  --c-speed: #509fde;
 
-  /* 恢复亮色下通透鲜明的紫-天蓝-粉极光氛围 */
   --aurora:
-    radial-gradient(920px 580px at 8% -8%, rgba(167, 139, 250, 0.28), transparent 60%),
-    radial-gradient(820px 540px at 96% 2%, rgba(56, 189, 248, 0.24), transparent 62%),
-    radial-gradient(900px 680px at 50% 114%, rgba(244, 114, 182, 0.22), transparent 60%);
-  --grid-pattern-color: rgba(15, 23, 42, 0.045);
-  --sidebar-w: 204px;
+    radial-gradient(920px 580px at 8% -8%, rgba(157, 139, 232, .16), transparent 60%),
+    radial-gradient(820px 540px at 96% 2%, rgba(108, 174, 230, .14), transparent 62%);
+  --grid-pattern-color: rgba(15, 23, 42, .035);
 }

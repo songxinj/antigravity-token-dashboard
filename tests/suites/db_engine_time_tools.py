@@ -283,3 +283,216 @@ class DbEngineTimeAndToolsTests(unittest.TestCase):
         m = query_meta(meta_db)
         self.assertEqual(m["last_sync_ms"], 182)
         self.assertGreaterEqual(len(m["workspaces"]), 4)
+
+    def test_merged_multiday_speed_ttft_single_scan_sparklines_and_ttft_pop(self) -> None:
+        import sqlite3
+
+        from collector.core import sqlite_io
+
+        tz = -480
+        db = self.out_dir / "merged_speed_ttft.sqlite"
+        # Prev period: 2026-11-22..2026-11-24 (3 days); Current period: 2026-11-25..2026-11-27 (3 days, 11-26 is empty gap).
+        t_prev1 = utc_ts(2026, 11, 22, 10, 0, 0, tz)
+        t_prev2 = utc_ts(2026, 11, 23, 10, 0, 0, tz)
+        t_prev3 = utc_ts(2026, 11, 24, 10, 0, 0, tz)
+        t_d1_a = utc_ts(2026, 11, 25, 9, 0, 0, tz)
+        t_d1_b = utc_ts(2026, 11, 25, 11, 0, 0, tz)
+        t_d3_a = utc_ts(2026, 11, 27, 9, 0, 0, tz)
+        t_d3_b = utc_ts(2026, 11, 27, 10, 0, 0, tz)
+        t_d3_bad = utc_ts(2026, 11, 27, 11, 0, 0, tz)
+
+        build_dashboard_sqlite(
+            db,
+            {
+                "generated_at": "2026-11-27T15:30:00+08:00",
+                "root": "C:/mock",
+                "models": ["M0"],
+                "conversations": [{"id": "c0", "title": "Merged", "workspace": "ws"}],
+                "records": [
+                    [t_prev1, 0, 0, 100, 0, 100, 2.0, KIND_REGULAR, 0.5],
+                    [t_prev2, 0, 0, 100, 0, 200, 4.0, KIND_REGULAR, 1.5],
+                    [t_prev3, 0, 0, 100, 0, 300, 5.0, KIND_REGULAR, 2.5],
+                    # Day 1 (2026-11-25): speeds 50 & 150 -> P50 = 100; TTFTs 1.0 & 3.0 -> P50 = 2.0
+                    [t_d1_a, 0, 0, 100, 0, 100, 2.0, KIND_REGULAR, 1.0],
+                    [t_d1_b, 0, 0, 100, 0, 600, 4.0, KIND_REGULAR, 3.0],
+                    # Day 3 (2026-11-27): speeds 100, 200, 50 -> P50 = 100; valid TTFTs: 0.4, 0 (excluded), 9.0 (>dur, excluded)
+                    [t_d3_a, 0, 0, 100, 0, 200, 2.0, KIND_REGULAR, 0.4],
+                    [t_d3_b, 0, 0, 100, 0, 400, 2.0, KIND_REGULAR, 0.0],
+                    [t_d3_bad, 0, 0, 100, 0, 100, 2.0, KIND_REGULAR, 9.0],
+                ],
+            },
+        )
+
+        traced_sql: list[str] = []
+        real_ro = sqlite_io.connect_dashboard_ro_with_retry
+
+        def tracing_ro(p: Path, **kw: object) -> sqlite3.Connection:
+            c = real_ro(p, **kw)
+            c.set_trace_callback(traced_sql.append)
+            return c
+
+        p_multi = parse_query_params(
+            {
+                "preset": ["custom"],
+                "start": [str(utc_ts(2026, 11, 25, 0, 0, 0, tz))],
+                "end": [str(utc_ts(2026, 11, 28, 0, 0, 0, tz))],
+                "tz_offset": [str(tz)],
+                "now_ts": [str(self.now_ts)],
+            }
+        )
+        with mock.patch("collector.queries.db_snapshot.connect_dashboard_ro_with_retry", side_effect=tracing_ro):
+            ov = query_overview(db, p_multi)
+
+        # Merged multi-day speed+TTFT scan: exactly 1 scan combining output_tokens/dur_s and ttft_s, 0 separate SELECT ts, ttft_s.
+        merged_scans = [s for s in traced_sql if "CAST(output_tokens AS REAL) / dur_s" in s and "ttft_s" in s]
+        self.assertEqual(len(merged_scans), 1, msg=traced_sql)
+        self.assertFalse(any("SELECT ts, ttft_s FROM records" in s for s in traced_sql), msg=traced_sql)
+
+        # TTFT PoP in prev_kpi.
+        self.assertIsNotNone(ov["prev_kpi"])
+        self.assertEqual(ov["prev_kpi"]["ttft_samples"], 3)
+        self.assertAlmostEqual(ov["prev_kpi"]["ttft_p50_s"], 1.5, places=4)
+
+        # Daily sparklines + speed.trend.tooltip_labels + speed.ttft_trend alignment.
+        expected_days = ["2026-11-25", "2026-11-26", "2026-11-27"]
+        self.assertEqual(ov["sparklines"]["labels"], expected_days)
+        self.assertEqual(ov["sparklines"]["tooltip_labels"], expected_days)
+        self.assertEqual(ov["sparklines"]["speed"], [100.0, None, 100.0])
+        self.assertEqual(ov["sparklines"]["ttft"], [2.0, None, 0.4])
+        self.assertEqual(ov["speed"]["trend"]["tooltip_labels"], expected_days)
+        self.assertEqual(ov["speed"]["ttft_samples"], 3)
+        self.assertAlmostEqual(ov["speed"]["ttft_p50_s"], 1.0, places=4)
+        self.assertAlmostEqual(ov["speed"]["ttft_avg_s"], (1.0 + 3.0 + 0.4) / 3.0, places=4)
+        self.assertAlmostEqual(ov["speed"]["ttft_valid_sum_s"], 4.4, places=4)
+        self.assertEqual(ov["speed"]["ttft_bins"], [1, 1, 1, 0, 0, 0])
+        ttft_tr = ov["speed"]["ttft_trend"]
+        self.assertEqual(ttft_tr["mode"], "daily")
+        self.assertIn("中位数 / P90", ttft_tr["subtitle"])
+        self.assertNotIn("P50", ttft_tr["subtitle"])
+        self.assertIn("中位数 / P90", ov["speed"]["trend"]["subtitle"])
+        self.assertNotIn("P50", ov["speed"]["trend"]["subtitle"])
+        self.assertEqual(ttft_tr["labels"], ["11-25", "11-26", "11-27"])
+        self.assertEqual(ttft_tr["tooltip_labels"], expected_days)
+        self.assertEqual(ttft_tr["p50"], [2.0, None, 0.4])
+        self.assertEqual(len(ttft_tr["p90"]), 3)
+        self.assertAlmostEqual(ttft_tr["p90"][0], 2.8, places=4)
+        self.assertIsNone(ttft_tr["p90"][1])
+        self.assertAlmostEqual(ttft_tr["p90"][2], 0.4, places=4)
+
+        # Per-model TTFT stats in models_summary (zero extra scan).
+        m0 = ov["models_summary"][0]
+        self.assertEqual(m0["ttft_samples"], 3)
+        self.assertAlmostEqual(m0["p50_ttft_s"], 1.0, places=4)
+        self.assertAlmostEqual(m0["p90_ttft_s"], 2.6, places=4)
+        self.assertAlmostEqual(m0["avg_ttft_s"], 4.4 / 3.0, places=4)
+
+        # Intraday (today) mode also merges speed+TTFT in a single scan and aligns sparklines.
+        traced_sql.clear()
+        p_today = parse_query_params(
+            {
+                "preset": ["today"],
+                "start": [str(utc_ts(2026, 11, 27, 0, 0, 0, tz))],
+                "end": [str(utc_ts(2026, 11, 28, 0, 0, 0, tz))],
+                "tz_offset": [str(tz)],
+                "now_ts": [str(self.now_ts)],
+            }
+        )
+        with mock.patch("collector.queries.db_snapshot.connect_dashboard_ro_with_retry", side_effect=tracing_ro):
+            ov_today = query_overview(db, p_today)
+        self.assertFalse(any("SELECT ts, ttft_s FROM records" in s for s in traced_sql), msg=traced_sql)
+        self.assertEqual(ov_today["speed"]["ttft_samples"], 1)
+        self.assertAlmostEqual(ov_today["speed"]["ttft_p50_s"], 0.4, places=4)
+        self.assertAlmostEqual(ov_today["speed"]["ttft_avg_s"], 0.4, places=4)
+        self.assertAlmostEqual(ov_today["speed"]["ttft_valid_sum_s"], 0.4, places=4)
+        self.assertEqual(ov_today["speed"]["ttft_bins"], [1, 0, 0, 0, 0, 0])
+        self.assertEqual(len(ov_today["sparklines"]["speed"]), len(ov_today["sparklines"]["labels"]))
+        self.assertEqual(len(ov_today["sparklines"]["ttft"]), len(ov_today["sparklines"]["labels"]))
+        self.assertEqual(ov_today["speed"]["ttft_trend"]["mode"], "today")
+        self.assertEqual(ov_today["speed"]["ttft_trend"]["p50"], ov_today["sparklines"]["ttft"])
+        self.assertEqual(ov_today["speed"]["ttft_trend"]["p90"], ov_today["sparklines"]["ttft"])
+        self.assertEqual(ov_today["models_summary"][0]["ttft_samples"], 1)
+        self.assertAlmostEqual(ov_today["models_summary"][0]["avg_ttft_s"], 0.4, places=4)
+
+        # Legacy schema v3 DB (without ttft_s column) degrades safely without error.
+        v3_db = self.out_dir / "legacy_v3.sqlite"
+        build_dashboard_sqlite(v3_db, self.payload)
+        conn = sqlite3.connect(str(v3_db))
+        try:
+            conn.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+            conn.commit()
+        finally:
+            conn.close()
+        ov_v3 = query_overview(v3_db, p_multi)
+        self.assertEqual(ov_v3["speed"]["ttft_samples"], 0)
+        self.assertIsNone(ov_v3["speed"]["ttft_p50_s"])
+        self.assertIsNone(ov_v3["speed"]["ttft_avg_s"])
+        self.assertEqual(ov_v3["speed"]["ttft_valid_sum_s"], 0.0)
+        self.assertEqual(ov_v3["speed"]["ttft_bins"], [0, 0, 0, 0, 0, 0])
+        self.assertEqual(ov_v3["speed"]["ttft_trend"]["labels"], [])
+        self.assertIsNone(ov_v3["speed"]["ttft_trend"]["tooltip_labels"])
+        self.assertEqual(ov_v3["speed"]["ttft_trend"]["p50"], [])
+        self.assertEqual(ov_v3["speed"]["ttft_trend"]["p90"], [])
+        for ms in ov_v3["models_summary"]:
+            self.assertEqual(ms["ttft_samples"], 0)
+            self.assertIsNone(ms["p50_ttft_s"])
+            self.assertIsNone(ms["p90_ttft_s"])
+            self.assertIsNone(ms["avg_ttft_s"])
+        self.assertEqual(ov_v3["prev_kpi"]["ttft_samples"], 0)
+        self.assertIsNone(ov_v3["prev_kpi"]["ttft_p50_s"])
+
+    def test_ttft_histogram_boundaries_per_model_and_weekly_trend_mode(self) -> None:
+        tz = -480
+        db = self.out_dir / "ttft_hist_weekly.sqlite"
+        # Span > 60 days (2026-08-01..2026-11-27) so ttft_trend switches to weekly while sparklines.ttft stays daily.
+        # Cover all 6 histogram boundaries: [0,1), [1,2), [2,5), [5,10), [10,20), [20,+inf) across 2 models.
+        t_aug = utc_ts(2026, 8, 1, 10, 0, 0, tz)
+        t_sep = utc_ts(2026, 9, 15, 10, 0, 0, tz)
+        t_nov = utc_ts(2026, 11, 27, 10, 0, 0, tz)
+        build_dashboard_sqlite(
+            db,
+            {
+                "generated_at": "2026-11-27T12:00:00+08:00",
+                "root": "C:/mock",
+                "models": ["Fast-Model", "Slow-Model"],
+                "conversations": [{"id": "c0", "title": "Weekly TTFT", "workspace": "ws"}],
+                "records": [
+                    [t_aug, 0, 0, 100, 0, 100, 30.0, KIND_REGULAR, 0.99],
+                    [t_aug + 10, 0, 0, 100, 0, 100, 30.0, KIND_REGULAR, 1.0],
+                    [t_sep, 0, 0, 100, 0, 100, 30.0, KIND_REGULAR, 2.0],
+                    [t_sep + 10, 0, 1, 100, 0, 100, 30.0, KIND_REGULAR, 5.0],
+                    [t_nov, 0, 1, 100, 0, 100, 30.0, KIND_REGULAR, 10.0],
+                    [t_nov + 10, 0, 1, 100, 0, 100, 30.0, KIND_REGULAR, 20.0],
+                    # Extra record for Slow-Model without TTFT (ttft_s=0) must not dilute ttft_samples/avg.
+                    [t_nov + 20, 0, 1, 100, 0, 100, 5.0, KIND_REGULAR, 0.0],
+                ],
+            },
+        )
+        ov = query_overview(
+            db,
+            parse_query_params({"preset": ["all"], "tz_offset": [str(tz)], "now_ts": [str(self.now_ts)]}),
+        )
+        spd = ov["speed"]
+        self.assertEqual(spd["ttft_samples"], 6)
+        self.assertEqual(spd["ttft_bins"], [1, 1, 1, 1, 1, 1])
+        self.assertAlmostEqual(spd["ttft_valid_sum_s"], 38.99, places=4)
+        self.assertAlmostEqual(spd["ttft_avg_s"], 38.99 / 6.0, places=4)
+        self.assertEqual(spd["ttft_trend"]["mode"], "weekly")
+        self.assertIsNone(spd["ttft_trend"]["tooltip_labels"])
+        self.assertEqual(len(spd["ttft_trend"]["p50"]), len(spd["ttft_trend"]["labels"]))
+        self.assertEqual(len(spd["ttft_trend"]["p90"]), len(spd["ttft_trend"]["labels"]))
+        self.assertTrue(all(lbl.endswith(" 周") for lbl in spd["ttft_trend"]["labels"]))
+        # sparklines.ttft remains strictly daily aligned with daily_keys.
+        self.assertEqual(len(ov["sparklines"]["ttft"]), len(ov["sparklines"]["labels"]))
+        self.assertEqual(ov["sparklines"]["labels"][0], "2026-08-01")
+
+        by_name = {m["name"]: m for m in ov["models_summary"]}
+        fast = by_name["Fast-Model"]
+        self.assertEqual(fast["ttft_samples"], 3)
+        self.assertAlmostEqual(fast["p50_ttft_s"], 1.0, places=4)
+        self.assertAlmostEqual(fast["p90_ttft_s"], 1.8, places=4)
+        self.assertAlmostEqual(fast["avg_ttft_s"], 3.99 / 3.0, places=4)
+        slow = by_name["Slow-Model"]
+        self.assertEqual(slow["ttft_samples"], 3)
+        self.assertAlmostEqual(slow["p50_ttft_s"], 10.0, places=4)
+        self.assertAlmostEqual(slow["p90_ttft_s"], 18.0, places=4)
+        self.assertAlmostEqual(slow["avg_ttft_s"], 35.0 / 3.0, places=4)

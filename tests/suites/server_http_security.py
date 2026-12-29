@@ -230,3 +230,54 @@ class ServerHttpSecurityTests(ServerHttpBase):
             self.assertEqual(st_busy, 409)
         finally:
             server.SYNC_LOCK.release()
+
+    def test_blank_content_length_returns_400_and_quota_refresh_flags_single_pass(self) -> None:
+        import io
+        import socket
+        import urllib.parse
+        from server_core import request_guards as rguards
+
+        # Blank or whitespace-only Content-Length must be rejected with HTTP 400
+        for blank_cl in ("", "   ", "\t "):
+            st, err, body = rguards.read_bounded_request_body(
+                {"Content-Length": blank_cl}, io.BytesIO(b""), max_body_bytes=1024
+            )
+            self.assertEqual(st, 400, msg=f"blank Content-Length {blank_cl!r} must return 400")
+            self.assertEqual(body, b"")
+            self.assertTrue(err)
+
+        # Absent Content-Length remains allowed (0 bytes)
+        st_absent, err_absent, body_absent = rguards.read_bounded_request_body(
+            {}, io.BytesIO(b""), max_body_bytes=1024
+        )
+        self.assertEqual((st_absent, err_absent, body_absent), (200, "", b""))
+
+        # End-to-end raw HTTP socket with whitespace Content-Length returns 400
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.settimeout(5.0)
+            raw_req = (
+                f"POST /api/sync HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\n"
+                f"Sec-Fetch-Site: same-origin\r\n"
+                f"Content-Type: application/json\r\n"
+                f"Content-Length:    \r\n\r\n"
+            ).encode("ascii")
+            sock.sendall(raw_req)
+            resp_head = sock.recv(4096)
+        self.assertIn(b"400", resp_head.splitlines()[0])
+
+        # parse_quota_refresh_flags parses JSON body and query string in a single pass
+        with (
+            mock.patch.object(rguards, "parse_json_object_body", wraps=rguards.parse_json_object_body) as m_json,
+            mock.patch.object(urllib.parse, "parse_qs", wraps=urllib.parse.parse_qs) as m_qs,
+        ):
+            async_mode, force = rguards.parse_quota_refresh_flags(
+                "async=1&force=0", b'{"async": false, "force": true}'
+            )
+            self.assertEqual((async_mode, force), (True, False))
+            self.assertEqual(m_json.call_count, 1)
+            self.assertEqual(m_qs.call_count, 1)
+
+        self.assertEqual(rguards.parse_quota_refresh_flags("", b'{"async": true, "force": 1}'), (True, True))
+        with self.assertRaises(ValueError):
+            rguards.parse_quota_refresh_flags("async=1", b"{bad-json")

@@ -60,7 +60,7 @@ class WinTerminalBootstrapTests(unittest.TestCase):
         self.assertIs(kw_called["stderr"], subprocess.DEVNULL)
         self.assertTrue(kw_called["close_fds"])
 
-        # Semicolons in cwd/title/script are escaped as `\;` for wt.exe, and qualified script paths are not double-prefixed.
+        # Semicolons in cwd/title/script are escaped as `\;` (with preceding `\` doubled so `\;` stays literal).
         semi_events: list[list[str]] = []
         semi_info = _legacy_cmd_info(host_cmdline=r'C:\WINDOWS\system32\cmd.exe /c ""D:\;work;26\my;refresh.bat" "')
         self.assertEqual(
@@ -73,7 +73,7 @@ class WinTerminalBootstrapTests(unittest.TestCase):
         )
         self.assertEqual(
             semi_events[0],
-            [wt_path, "-d", r"D:\\;work\;26", "--title", r"Dash\;Title", "cmd.exe", "/c", "call", r".\my\;refresh.bat", "--wt-child"],
+            [wt_path, "-d", r"D:\\\;work\;26", "--title", r"Dash\;Title", "cmd.exe", "/c", "call", r".\my\;refresh.bat", "--wt-child"],
         )
 
         # Calling `refresh.bat` from a parent batch script (`cmd /c deploy.bat`) must NOT hide `deploy.bat`'s window.
@@ -259,6 +259,32 @@ class WinTerminalBootstrapTests(unittest.TestCase):
 
         class FakeNtdll:
             @staticmethod
+            def NtQueryInformationProcess(_h: int, info_class: int, out_buf: object, buf_len: int, ret_ptr: object) -> int:
+                if info_class == wt._PROCESS_BASIC_INFORMATION:
+                    pbi = wt._ProcessBasicInformation.from_address(ctypes.addressof(out_buf._obj))  # type: ignore[attr-defined]
+                    pbi.InheritedFromUniqueProcessId = 11340 if _h == 2000 else 0
+                    return 0
+                raw_utf16 = cmdline_str.encode("utf-16-le")
+                byte_len = len(raw_utf16)
+                hdr_sz = ctypes.sizeof(wt._UnicodeString)
+                total_sz = hdr_sz + byte_len + 2
+                ctypes.cast(ret_ptr, ctypes.POINTER(ctypes.c_ulong)).contents.value = total_sz
+                if out_buf is None or buf_len < total_sz:
+                    return -1073741820
+                ctypes.memmove(ctypes.addressof(out_buf) + hdr_sz, raw_utf16, byte_len)
+                us = wt._UnicodeString.from_buffer(out_buf)  # type: ignore[arg-type]
+                us.Length, us.MaximumLength = byte_len, byte_len + 2
+                us.Buffer = ctypes.addressof(out_buf) + hdr_sz
+                return 0
+
+        res = wt.inspect_console_window(apis=wt._Win32Apis(FakeK32(), FakeU32(), FakeNtdll()), ppid_fn=lambda: 11340)
+        assert res is not None
+        self.assertEqual((res.hwnd, res.owner_pid, res.host_cmdline), (hwnd_64, 11340, cmdline_str))
+        self.assertEqual(closed_handles, [2324, 12340])
+
+        # Verify out-of-bounds ustr.Buffer pointer is rejected safely
+        class OobNtdll:
+            @staticmethod
             def NtQueryInformationProcess(_h: int, _c: int, out_buf: object, buf_len: int, ret_ptr: object) -> int:
                 byte_len = len(cmdline_str) * 2
                 total_sz = ctypes.sizeof(wt._UnicodeString) + byte_len + 2
@@ -269,13 +295,74 @@ class WinTerminalBootstrapTests(unittest.TestCase):
                 us.Length, us.MaximumLength, us.Buffer = byte_len, byte_len + 2, ctypes.addressof(utf16_buf)
                 return 0
 
-        res = wt.inspect_console_window(apis=wt._Win32Apis(FakeK32(), FakeU32(), FakeNtdll()), ppid_fn=lambda: 11340)
-        assert res is not None
-        self.assertEqual((res.hwnd, res.owner_pid, res.host_cmdline), (hwnd_64, 11340, cmdline_str))
-        self.assertEqual(closed_handles, [2324, 12340])
+        self.assertEqual(wt._read_nt_process_cmdline(OobNtdll(), 1234), "")
+
+        # Verify conhost -> py.exe -> cmd.exe parent chain resolution
+        class PyLauncherK32(FakeK32):
+            @staticmethod
+            def QueryFullProcessImageNameW(handle: int, _f: int, buf: ctypes.Array[ctypes.c_wchar], _s: object) -> int:
+                if handle == 2324:
+                    buf.value = r"C:\WINDOWS\system32\conhost.exe"
+                elif handle == 2000:
+                    buf.value = r"C:\WINDOWS\py.exe"
+                else:
+                    buf.value = r"C:\WINDOWS\system32\cmd.exe"
+                return 1
+
+        res_py = wt.inspect_console_window(
+            apis=wt._Win32Apis(PyLauncherK32(), FakeU32(), FakeNtdll()),
+            ppid_fn=lambda: 1000,
+        )
+        assert res_py is not None
+        self.assertEqual((res_py.owner_pid, res_py.host_image), (11340, r"C:\WINDOWS\system32\cmd.exe"))
+
         if sys.platform == "win32":
             live = wt.inspect_console_window()
             self.assertTrue(live is None or isinstance(live, wt.ConsoleWindowInfo))
+
+    def test_read_nt_process_cmdline_utf16le_valid_truncated_odd_and_invalid_surrogates(self) -> None:
+        def _make_fake_ntdll(raw_bytes: bytes, *, reported_len: int | None = None) -> object:
+            byte_len = len(raw_bytes) if reported_len is None else reported_len
+
+            class _BufNtdll:
+                @staticmethod
+                def NtQueryInformationProcess(
+                    _h: int, _c: int, out_buf: object, buf_len: int, ret_ptr: object
+                ) -> int:
+                    hdr_sz = ctypes.sizeof(wt._UnicodeString)
+                    total_sz = hdr_sz + max(len(raw_bytes), byte_len) + 2
+                    ctypes.cast(ret_ptr, ctypes.POINTER(ctypes.c_ulong)).contents.value = total_sz
+                    if out_buf is None or buf_len < total_sz:
+                        return -1073741820
+                    if raw_bytes:
+                        ctypes.memmove(ctypes.addressof(out_buf) + hdr_sz, raw_bytes, len(raw_bytes))
+                    us = wt._UnicodeString.from_buffer(out_buf)  # type: ignore[arg-type]
+                    us.Length = byte_len
+                    us.MaximumLength = max(len(raw_bytes), byte_len) + 2
+                    us.Buffer = ctypes.addressof(out_buf) + hdr_sz
+                    return 0
+
+            return _BufNtdll()
+
+        # 1. Valid UTF-16-LE with ASCII, CJK, and emoji surrogate pair
+        valid_str = r'C:\测试\🚀\cmd.exe /c "refresh.bat"'
+        got_valid = wt._read_nt_process_cmdline(_make_fake_ntdll(valid_str.encode("utf-16-le")), 1)
+        self.assertEqual(got_valid, valid_str)
+
+        # 2. Odd-byte truncated UNICODE_STRING.Length returns "" safely without decode errors
+        got_odd = wt._read_nt_process_cmdline(_make_fake_ntdll(b"a\x00b\x00\x63", reported_len=5), 1)
+        self.assertEqual(got_odd, "")
+
+        # 3. Truncated high surrogate & unpaired low surrogate decode cleanly with replacement char
+        trunc_hi = "cmd ".encode("utf-16-le") + b"\x3d\xd8"
+        got_hi = wt._read_nt_process_cmdline(_make_fake_ntdll(trunc_hi), 1)
+        self.assertEqual(got_hi, "cmd \ufffd")
+        self.assertIsInstance(got_hi.encode("utf-8"), bytes)
+
+        unpaired_lo = b"a\x00\x00\xdcb\x00"
+        got_lo = wt._read_nt_process_cmdline(_make_fake_ntdll(unpaired_lo), 1)
+        self.assertEqual(got_lo, "a\ufffdb")
+        self.assertIsInstance(got_lo.encode("utf-8"), bytes)
 
     def test_refresh_bat_execution_and_collect_cli_immediate_progress(self) -> None:
         bat_path = ROOT_DIR / "refresh.bat"
@@ -355,11 +442,14 @@ class WinTerminalBootstrapTests(unittest.TestCase):
                 self.assertIn("[INFO] Checking local dashboard status", in_use_proc.stdout)
                 self.assertIn("is already in use by another process", in_use_proc.stdout)
 
-        # Also execute `refresh.sh`'s embedded Python port/health probe across invalid, free, and 0.0.0.0 occupied ports.
+        # Also execute shared `server_core.launcher_probe` (used by both `refresh.sh` and `refresh.bat`)
         sh_text = (ROOT_DIR / "refresh.sh").read_text("ascii")
-        probe_src = sh_text.split("<<'PY' >/dev/null 2>&1\n", 1)[1].split("\nPY\n", 1)[0]
+        self.assertIn("-B -m server_core.launcher_probe", sh_text)
         for bad_sh_port in ("99999", "0", "08765", "+8765", "87_65", " 8765 "):
-            rc_bad = subprocess.run([sys.executable, "-B", "-c", probe_src, bad_sh_port], timeout=5).returncode
+            rc_bad = subprocess.run(
+                [sys.executable, "-B", "-m", "server_core.launcher_probe", bad_sh_port],
+                cwd=str(ROOT_DIR), timeout=5,
+            ).returncode
             self.assertEqual(rc_bad, 3, msg=bad_sh_port)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw_occ:
             raw_occ.bind(("0.0.0.0", 0))
@@ -375,7 +465,10 @@ class WinTerminalBootstrapTests(unittest.TestCase):
 
             t_raw = threading.Thread(target=_close_immediately, daemon=True)
             t_raw.start()
-            rc_occ = subprocess.run([sys.executable, "-B", "-c", probe_src, raw_port_str], timeout=5).returncode
+            rc_occ = subprocess.run(
+                [sys.executable, "-B", "-m", "server_core.launcher_probe", raw_port_str],
+                cwd=str(ROOT_DIR), timeout=5,
+            ).returncode
             t_raw.join(timeout=2)
         self.assertEqual(rc_occ, 2)
 

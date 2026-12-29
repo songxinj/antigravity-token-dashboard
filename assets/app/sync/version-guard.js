@@ -39,10 +39,16 @@
     var prevVer = String(state.dataVersion || '');
     versionRefreshPromise = App.ApiClient.fetchMeta(App.DATA_TIMEOUT_MS).then(function (meta) {
       versionRefreshPromise = null;
-      if (!meta || meta.ok !== true) return false;
-      if (String(meta.data_version || '') !== prevVer) lastDriftAttemptVersion = '';
+      if (!meta || meta.ok !== true) {
+        clearLoadingAfterDriftError();
+        return false;
+      }
+      var versionChanged = String(meta.data_version || '') !== prevVer;
+      if (versionChanged) lastDriftAttemptVersion = '';
       var liveSnapshot = typeof App.captureFilterSnapshot === 'function' ? App.captureFilterSnapshot() : null;
-      return Boolean(App.loadServerMeta(meta, liveSnapshot));
+      var loaded = Boolean(App.loadServerMeta(meta, liveSnapshot, { keepVersionGuard: !versionChanged }));
+      if (!loaded) clearLoadingAfterDriftError();
+      return loaded;
     }).catch(function (err) {
       versionRefreshPromise = null;
       clearLoadingAfterDriftError();

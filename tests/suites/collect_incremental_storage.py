@@ -265,3 +265,102 @@ class IncrementalStorageAndCacheTests(unittest.TestCase):
                 _replace_conv_db(root / "conversations" / "conv-c3.db", steps=[(0, 14, 3, None)], gen_blobs=[build_gen_blob(model_enum=342, mid="gpt-oss-120b-medium", emb_ts=1795000800, inp=300, out=30)])
                 collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
                 self.assertLess(_sqlite_exec(db_path, "SELECT MAX(idx) FROM conversations"), 100)
+
+    def test_p0_3_baseline_drift_forces_full_rebuild_and_p1_2_error_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root, out = base / "antigravity", base / "out"
+            self._seed_workspace_fixture(root)
+            with mock.patch("collector.pipeline.os.path.expanduser", return_value=str(root)):
+                collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
+                db_path = out / DB_FILENAME
+                stale_backup = db_path.read_bytes()
+
+                self._mutate_workspace_fixture(root)
+                collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
+                expected_recs = _sqlite_exec(db_path, "SELECT COUNT(*) FROM records")
+
+                # Roll back dashboard.sqlite to older v3 snapshot while `.collect_cache.sqlite` stays newer (P0-3).
+                time.sleep(0.02)
+                db_path.write_bytes(stale_backup)
+                self.assertNotEqual(_sqlite_exec(db_path, "SELECT COUNT(*) FROM records"), expected_recs)
+                collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
+                self.assertEqual(_sqlite_exec(db_path, "SELECT COUNT(*) FROM records"), expected_recs)
+                self.assertEqual(int(_sqlite_exec(db_path, "SELECT value FROM meta WHERE key='total_records'")), expected_recs)
+
+                # Simulate transient OperationalError during apply_sqlite_incremental -> must fall back to full rebuild (P1-2).
+                time.sleep(0.02)
+                _replace_conv_db(
+                    root / "conversations" / "conv-fallback.db",
+                    steps=[(0, 14, 3, None)],
+                    gen_blobs=[build_gen_blob(model_enum=342, mid="gpt-oss-120b-medium", emb_ts=1795000900, inp=250, out=25)],
+                )
+                with mock.patch(
+                    "collector.storage.incremental_sync.apply_sqlite_incremental",
+                    side_effect=sqlite3.OperationalError("database is locked"),
+                ):
+                    s_fb = collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
+                self.assertFalse(s_fb["unchanged"])
+                self.assertEqual(_sqlite_exec(db_path, "SELECT COUNT(*) FROM records"), expected_recs + 1)
+
+                # Non-numeric corrupted meta analyze counters must not crash incremental update with ValueError.
+                _sqlite_exec(db_path, "UPDATE meta SET value = 'corrupt' WHERE key IN ('pending_analyze_delta', 'analyze_row_count')")
+                time.sleep(0.02)
+                _replace_conv_db(
+                    root / "conversations" / "conv-meta-heal.db",
+                    steps=[(0, 14, 3, None)],
+                    gen_blobs=[build_gen_blob(model_enum=342, mid="gpt-oss-120b-medium", emb_ts=1795000950, inp=150, out=15)],
+                )
+                s_heal_meta = collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
+                self.assertFalse(s_heal_meta["unchanged"])
+                self.assertEqual(_sqlite_exec(db_path, "SELECT COUNT(*) FROM records"), expected_recs + 2)
+                self.assertEqual(_sqlite_exec(db_path, "SELECT value FROM meta WHERE key = 'pending_analyze_delta'"), "0")
+                self.assertGreater(int(_sqlite_exec(db_path, "SELECT value FROM meta WHERE key = 'analyze_row_count'")), 0)
+
+    def test_p1_1_stale_sidecars_cleaned_and_p1_3_single_model_ctx_limit_parity(self) -> None:
+        from collector.core.records import ExtractedConversation, RawRecord
+        from collector.storage.assembler import _make_conv_dict
+        from collector.storage.cache_store import apply_cache_delta
+        from collector.storage.conv_summary import summarize_extracted_conv
+        from collector.storage.sqlite_store import build_dashboard_sqlite
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            db_path = out / DB_FILENAME
+            stale_j = Path(f"{db_path}-journal")
+            stale_j.write_bytes(b"stale-hot-journal")
+            build_dashboard_sqlite(
+                db_path,
+                {"generated_at": "2026-11-27T10:00:00+08:00", "root": tmp, "models": [], "conversations": [], "records": []},
+            )
+            self.assertFalse(stale_j.exists())
+
+            cache_db = out / CACHE_DB_FILENAME
+            stale_cj = Path(f"{cache_db}-journal")
+            stale_cj.write_bytes(b"stale-cache-journal")
+            apply_cache_delta(
+                cache_db, out, False, meta_updates={}, upsert_index=[], upsert_payloads=[], delete_ids=[], full_replace=True
+            )
+            self.assertFalse(stale_cj.exists())
+
+        # Single-entry model_ctx_limits must be preserved identically by full (_make_conv_dict) & incremental paths (P1-3).
+        ext = ExtractedConversation(
+            conv_id="c1",
+            source_kind="native",
+            raw_records=[RawRecord(ts=1795000100, model="CustomModel", inp=50_000, cache_read=50_000, out=100, dur_s=1.0)],
+            user_msgs=1,
+            first_user_content="hi",
+            step_models={},
+            default_enum=0,
+            cacheable=True,
+            used_meta_ts=False,
+            first_user_checked=True,
+            ctx_limit=0,
+            compactions=0,
+            model_ctx_limits={"CustomModel": 200_000},
+        )
+        conv_dict = _make_conv_dict("c1", "t", "ws", "", "", "", 1, 1795000100, 1795000100, ext)
+        self.assertEqual(conv_dict.get("model_ctx_limits"), {"CustomModel": 200_000})
+        sm = summarize_extracted_conv(ext, 1795001000)
+        self.assertEqual(sm.eff_ctx_limit, 200_000)
+        self.assertAlmostEqual(sm.max_ctx_pct, 50.0, places=3)

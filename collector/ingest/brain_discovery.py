@@ -140,28 +140,43 @@ def _collect_brain_targets(root_dir: Path, is_default_root: bool, scandir_fn: Ca
     return targets
 
 
+def _stat_reg_or_log(
+    path_str: str,
+    warn_prefix: str,
+    *,
+    stat_fn: Callable[..., os.stat_result],
+    sleep_fn: Callable[[float], None],
+) -> tuple[tuple[int, int] | None, bool]:
+    try:
+        st = _stat_entry_safe(path_str, stat_fn=stat_fn, sleep_fn=sleep_fn)
+    except OSError as exc:
+        log_stderr(f"{warn_prefix} ({path_str}: {exc})")
+        return None, True
+    if st is not None and stat.S_ISREG(st.st_mode):
+        return (int(st.st_mtime_ns), int(st.st_size)), False
+    return None, False
+
+
 def _stat_brain_chunk(
     chunk: list[tuple[str, str, str]], *, stat_fn: Callable[..., os.stat_result],
     sleep_fn: Callable[[float], None], prev_known_ids: set[str] | None,
     active_ids: set[str] | None, known_swarm_keys: set[str], recent_cutoff_ns: int,
-) -> list[tuple[str, str, str, tuple[int, int] | None, str, tuple[int, int] | None]]:
-    out: list[tuple[str, str, str, tuple[int, int] | None, str, tuple[int, int] | None]] = []
+) -> list[tuple[str, str, str, tuple[int, int] | None, str, tuple[int, int] | None, bool]]:
+    out: list[tuple[str, str, str, tuple[int, int] | None, str, tuple[int, int] | None, bool]] = []
     for root_key, conv_id, base in chunk:
         tr_str = os.path.join(base, ".system_generated", "logs", "transcript.jsonl")
-        st = _stat_entry_safe(tr_str, stat_fn=stat_fn, sleep_fn=sleep_fn)
-        tr_rank = (int(st.st_mtime_ns), int(st.st_size)) if (st is not None and stat.S_ISREG(st.st_mode)) else None
+        tr_rank, _ = _stat_reg_or_log(tr_str, "[警告] 读取 transcript 状态失败，跳过该文件", stat_fn=stat_fn, sleep_fn=sleep_fn)
         mem_str = os.path.join(base, ".system_generated", "swarm", "members.json")
         # S-Smart: skip ENOENT swarm probes on archived known-no-swarm dirs unless active/recent/known.
         need_swarm = (
             prev_known_ids is None or conv_id not in prev_known_ids or os.path.normcase(mem_str) in known_swarm_keys
             or (active_ids is not None and conv_id in active_ids) or (tr_rank is not None and tr_rank[0] >= recent_cutoff_ns)
         )
-        mem_rank: tuple[int, int] | None = None
-        if need_swarm:
-            mst = _stat_entry_safe(mem_str, stat_fn=stat_fn, sleep_fn=sleep_fn)
-            if mst is not None and stat.S_ISREG(mst.st_mode):
-                mem_rank = (int(mst.st_mtime_ns), int(mst.st_size))
-        out.append((root_key, conv_id, tr_str, tr_rank, mem_str, mem_rank))
+        mem_rank, mem_failed = (
+            _stat_reg_or_log(mem_str, "[警告] 读取 Swarm members.json 状态失败，跳过缓存", stat_fn=stat_fn, sleep_fn=sleep_fn)
+            if need_swarm else (None, False)
+        )
+        out.append((root_key, conv_id, tr_str, tr_rank, mem_str, mem_rank, mem_failed))
     return out
 
 
@@ -177,7 +192,9 @@ def _merge_brain_scan_rows(
     members_fp: list[list[Any]] = []
     swarm_failed = False
 
-    for root_key, conv_id, tr_str, tr_rank, mem_str, mem_rank in rows:
+    for root_key, conv_id, tr_str, tr_rank, mem_str, mem_rank, mem_failed in rows:
+        if mem_failed:
+            swarm_failed = True
         if tr_rank is not None:
             tr_path = Path(tr_str)
             tr_by_root[(root_key, conv_id)] = tr_path
@@ -233,15 +250,17 @@ def discover_brain_artifacts(
 def _collect_extra_swarm_candidates(
     brain_artifacts: BrainArtifacts, wanted: set[str], root_dir: Path | None, is_default_root: bool
 ) -> list[tuple[str, str]]:
-    candidates: list[tuple[str, str]] = []
-    for (_rk, cid), tr_path in brain_artifacts.transcript_by_root_and_id.items():
-        if cid in wanted:
-            candidates.append((cid, os.path.join(os.path.dirname(os.path.dirname(str(tr_path))), "swarm", "members.json")))
     if root_dir is not None:
-        for src_root in iter_source_roots(root_dir, is_default_root):
-            for cid in wanted:
-                candidates.append((cid, str(src_root / "brain" / cid / ".system_generated" / "swarm" / "members.json")))
-    return candidates
+        return [
+            (cid, str(src_root / "brain" / cid / ".system_generated" / "swarm" / "members.json"))
+            for src_root in iter_source_roots(root_dir, is_default_root)
+            for cid in wanted
+        ]
+    return [
+        (cid, os.path.join(os.path.dirname(os.path.dirname(str(tr_path))), "swarm", "members.json"))
+        for (_rk, cid), tr_path in brain_artifacts.transcript_by_root_and_id.items()
+        if cid in wanted
+    ]
 
 
 def _initial_swarm_ranks(brain_artifacts: BrainArtifacts) -> dict[str, tuple[int, int]]:
@@ -272,7 +291,12 @@ def probe_missing_swarm_titles(
         if norm in seen_mem:
             continue
         seen_mem.add(norm)
-        mst = _stat_entry_safe(mem_str, stat_fn=stat_fn, sleep_fn=sleep_fn)
+        try:
+            mst = _stat_entry_safe(mem_str, stat_fn=stat_fn, sleep_fn=sleep_fn)
+        except OSError as exc:
+            swarm_failed = True
+            log_stderr(f"[警告] 读取 Swarm members.json 状态失败 ({mem_str}: {exc})，跳过缓存")
+            continue
         if mst is None or not stat.S_ISREG(mst.st_mode):
             continue
         m_mtime, m_size = int(mst.st_mtime_ns), int(mst.st_size)

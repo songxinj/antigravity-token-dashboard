@@ -160,11 +160,12 @@
         if (ex && ex.label) addTipRow(tip, ex.label, ex.value, ex.color || null);
       }
     };
-    var cursor = ctx.onItemClick ? 'pointer' : 'default';
+    var isClickable = Boolean(ctx.onItemClick) && !(dItem.raw && dItem.raw.clickable === false);
+    var cursor = isClickable ? 'pointer' : 'default';
     bindHover(sliceEl, ctx.svg, tokens, function () { setActiveSlice(idx); }, buildTip, function () { setActiveSlice(-1); }, cursor);
     bindHover(rowEl, ctx.svg, tokens, function () { setActiveSlice(idx); }, buildTip, function () { setActiveSlice(-1); }, cursor);
 
-    if (!ctx.onItemClick) return;
+    if (!isClickable) return;
     var activate = function () {
       hideTooltip();
       ctx.onItemClick(dItem.raw, dItem.rawIndex);

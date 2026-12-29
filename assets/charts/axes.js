@@ -13,9 +13,11 @@
 
   function drawGridAndYAxis(svg, tokens, padL, padT, plotW, plotH, scale, formatFn) {
     var axisG = createSvgEl('g');
-    for (var i = 0; i < scale.ticks.length; i++) {
-      var tickVal = scale.ticks[i];
-      var y = padT + plotH - (tickVal / scale.max) * plotH;
+    var scaleMax = (scale && Number.isFinite(scale.max) && scale.max > 0) ? scale.max : 1;
+    var ticks = (scale && Array.isArray(scale.ticks) && scale.ticks.length) ? scale.ticks : [0, scaleMax];
+    for (var i = 0; i < ticks.length; i++) {
+      var tickVal = Number.isFinite(ticks[i]) ? ticks[i] : 0;
+      var y = padT + plotH - (tickVal / scaleMax) * plotH;
       axisG.appendChild(createSvgEl('line', {
         x1: padL,
         y1: y.toFixed(1),

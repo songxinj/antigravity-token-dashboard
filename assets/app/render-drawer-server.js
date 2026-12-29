@@ -12,6 +12,13 @@
     return str.replace(/["\\]/g, '\\$&');
   }
 
+  function coercePosNumOrNull(val) {
+    var n = typeof App.toFiniteNumberOrNull === 'function'
+      ? App.toFiniteNumberOrNull(val)
+      : ((val !== null && val !== undefined && val !== '' && typeof val !== 'boolean' && isFinite(Number(val))) ? Number(val) : null);
+    return (n !== null && n > 0) ? n : null;
+  }
+
   function coerceIntIndex(val, fallback) {
     if (val === null || val === undefined || val === '') return fallback;
     var n = Number(val);
@@ -104,6 +111,10 @@
         depth: Number(sc.depth) || 1, mainModelIdx: coerceIntIndex(sc.main_model_idx, rawModels.indexOf(sc.main_model)),
         mainModelName: sc.main_model ? String(sc.main_model) : 'unknown',
         requests: Number(sc.requests) || 0, total: sTot, sharePct: stTotal > 0 ? (sTot / stTotal) * 100 : 0,
+        ttftSamples: Number(sc.ttft_samples) || 0,
+        p50Ttft: coercePosNumOrNull(sc.p50_ttft_s),
+        p90Ttft: coercePosNumOrNull(sc.p90_ttft_s),
+        avgTtft: coercePosNumOrNull(sc.avg_ttft_s),
         ctx: {
           justCompacted: sJust, currentCtx: sCur, peakCtx: sPeak, allPeakCtx: sAllPeak,
           ctxLimit: sLim, ctxPct: sPct, compactions: Number(sc.compactions) || 0,
@@ -141,23 +152,36 @@
   }
 
   function buildServerModelsAndCost(modelList, rawModels, stTotal) {
-    var costEntries = modelList.map(function (mm) {
+    var costKeyFn = typeof App.getModelCostKey === 'function'
+      ? App.getModelCostKey
+      : function (idx, nm) { return idx >= 0 ? idx : ('name:' + String(nm || 'unknown')); };
+    var indexed = modelList.map(function (mm, seqIdx) {
       var mIdx = coerceIntIndex(mm.model_idx, -1);
+      var mName = String(mm.name || (rawModels[mIdx] || 'unknown'));
       return {
-        modelIdx: mIdx, name: String(mm.name || (rawModels[mIdx] || 'unknown')),
-        input: Number(mm.input) || 0, cache_read: Number(mm.cache_read) || 0, output: Number(mm.output) || 0
+        raw: mm,
+        modelIdx: mIdx,
+        name: mName,
+        costKey: mIdx >= 0 ? mIdx : ('row:' + seqIdx + ':' + mName),
+        input: Number(mm.input) || 0,
+        cache_read: Number(mm.cache_read) || 0,
+        output: Number(mm.output) || 0,
+        total: Number(mm.total) || 0
       };
     });
-    var costRes = App.computePerModelCostSummary(costEntries);
-    var sortedM = modelList.slice().sort(function (x, y) { return (Number(y.total) || 0) - (Number(x.total) || 0); });
-    var items = sortedM.map(function (mm) {
-      var mIdx = coerceIntIndex(mm.model_idx, -1);
-      var mTot = Number(mm.total) || 0;
-      var mCost = costRes.perModelCost.get(mIdx);
+    var costRes = App.computePerModelCostSummary(indexed);
+    var sortedM = indexed.slice().sort(function (x, y) { return y.total - x.total; });
+    var items = sortedM.map(function (entry) {
+      var mm = entry.raw;
+      var mCost = costRes.perModelCost.get(entry.costKey) || costRes.perModelCost.get(costKeyFn(entry.modelIdx, entry.name));
       return {
-        modelIdx: mIdx, name: String(mm.name || 'unknown'), requests: Number(mm.requests) || 0,
-        input: Number(mm.input) || 0, cacheRead: Number(mm.cache_read) || 0, output: Number(mm.output) || 0,
-        total: mTot, sharePct: stTotal > 0 ? (mTot / stTotal) * 100 : 0, costUsd: mCost ? mCost.total : null
+        modelIdx: entry.modelIdx, name: entry.name, requests: Number(mm.requests) || 0,
+        input: entry.input, cacheRead: entry.cache_read, output: entry.output,
+        total: entry.total, sharePct: stTotal > 0 ? (entry.total / stTotal) * 100 : 0, costUsd: mCost ? mCost.total : null,
+        ttftSamples: Number(mm.ttft_samples) || 0,
+        p50Ttft: coercePosNumOrNull(mm.p50_ttft_s),
+        p90Ttft: coercePosNumOrNull(mm.p90_ttft_s),
+        avgTtft: coercePosNumOrNull(mm.avg_ttft_s)
       };
     });
     return { cost: costRes.cost, items: items };
@@ -174,7 +198,11 @@
       hitRateText: nonOut > 0 ? ((stCache / nonOut) * 100).toFixed(1) + '%' : '0.0%',
       weightedSpeed: (st.weighted_speed !== null && st.weighted_speed !== undefined) ? Number(st.weighted_speed) : null,
       p50Speed: (st.p50_speed !== null && st.p50_speed !== undefined) ? Number(st.p50_speed) : null,
-      speedSamples: Number(st.speed_samples) || 0
+      speedSamples: Number(st.speed_samples) || 0,
+      ttftSamples: Number(st.ttft_samples) || 0,
+      p50Ttft: coercePosNumOrNull(st.p50_ttft_s),
+      p90Ttft: coercePosNumOrNull(st.p90_ttft_s),
+      avgTtft: coercePosNumOrNull(st.avg_ttft_s)
     };
   }
 
@@ -202,6 +230,7 @@
     var subTot = st.sub_total !== undefined ? (Number(st.sub_total) || 0) : Math.max(0, stTotal - mainTot);
     var tlTokens = Array.isArray(tl.tokens) ? tl.tokens : [];
     var tlSpeeds = Array.isArray(tl.speeds) ? tl.speeds : [];
+    var tlTtfts = Array.isArray(tl.ttfts) ? tl.ttfts : [];
 
     return {
       loadingState: false, loadingError: '',
@@ -218,7 +247,9 @@
       tools: typeof App.normalizeServerToolsSummary === 'function' ? App.normalizeServerToolsSummary(detail.tools) : null,
       chartItems: {
         labels: Array.isArray(tl.labels) ? tl.labels : [], values: tlTokens, speeds: tlSpeeds,
+        ttfts: tlTtfts,
         durs: Array.isArray(tl.durations) ? tl.durations : [], validCount: App.countValidSpeedSamples(tlSpeeds),
+        ttftValidCount: typeof App.countValidTtftSamples === 'function' ? App.countValidTtftSamples(tlTtfts) : 0,
         count: Number(tl.count) || tlTokens.length, hasSubs: hasSubs
       }
     };

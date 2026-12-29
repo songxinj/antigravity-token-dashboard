@@ -29,6 +29,7 @@ _PRESET_SPANS: dict[str, tuple[int, int]] = {
 }
 _MAX_POP_SPAN_DAYS = 3660
 _MAX_POP_SPAN_SEC = _MAX_POP_SPAN_DAYS * 86400
+_MAX_ROLLING_24H_SPAN_SEC = 26 * 3600
 
 
 def _resolve_time_bounds(params: Any) -> _TimeBounds:
@@ -42,7 +43,11 @@ def _resolve_time_bounds(params: Any) -> _TimeBounds:
 
     if params.preset == "24h":
         if params.start is not None and params.end is not None:
-            return _TimeBounds(params.start, params.end, True, params.end - 1, "", "")
+            if params.end - params.start <= _MAX_ROLLING_24H_SPAN_SEC:
+                return _TimeBounds(params.start, params.end, True, params.end - 1, "", "")
+            s_day = _local_day_str(params.start, tz, tz_info)
+            e_day = _local_day_str(params.end - 1, tz, tz_info)
+            return _TimeBounds(params.start, params.end, False, 0, s_day, e_day)
         return _TimeBounds(now_ts - 86399, now_ts + 1, True, now_ts, "", "")
 
     if params.start is not None or params.end is not None:
@@ -115,16 +120,18 @@ def _build_calendar_day_prev_bounds(
         return None
 
     today_str = _local_day_str(now_ts, tz, tz_info)
-    if e_day == today_str:
+    if s_day <= today_str <= e_day:
         now_hh, now_mm, now_ss = _local_hms(now_ts, tz, tz_info)
-        aligned_end = _local_wall_epoch(prev_end_day, now_hh, now_mm, now_ss, tz, tz_info) + 1
+        elapsed_days = _diff_natural_days(s_day, today_str) - 1
+        aligned_day = prev_end_day if e_day == today_str else _shift_day_str(prev_start_day, elapsed_days)
+        aligned_end = _local_wall_epoch(aligned_day, now_hh, now_mm, now_ss, tz, tz_info) + 1
         prev_end_excl = max(prev_start_ts, min(full_end, aligned_end))
         hhmm = f"{now_hh:02d}:{now_mm:02d}"
         sync_label = "较昨日同期" if span_days == 1 else f"较前 {span_days} 天同期"
         sync_range = (
             f"{prev_start_day} 00:00–{hhmm}"
-            if prev_start_day == prev_end_day
-            else f"{prev_start_day} ~ {prev_end_day} {hhmm}"
+            if prev_start_day == aligned_day
+            else f"{prev_start_day} ~ {aligned_day} {hhmm}"
         )
         return _PrevBounds(prev_start_ts, prev_end_excl, sync_label, sync_range)
 
@@ -137,6 +144,28 @@ def _build_calendar_day_prev_bounds(
     return _PrevBounds(prev_start_ts, full_end, label, period_desc)
 
 
+def _resolve_open_start_prev_bounds(
+    params: Any,
+    bounds: _TimeBounds,
+    *,
+    now_ts: int,
+    tz: int,
+    tz_info: ZoneInfo | None,
+    data_min_day_start: int | None,
+) -> _PrevBounds | None:
+    if bounds.start_ts is None or bounds.start_ts > now_ts or not bounds.start_day:
+        return None
+    if bounds.start_ts == _local_day_start_epoch(bounds.start_day, tz, tz_info):
+        today_str = _local_day_str(now_ts, tz, tz_info)
+        return _build_calendar_day_prev_bounds(
+            params, bounds.start_day, today_str, now_ts=now_ts, tz=tz, tz_info=tz_info,
+            data_min_day_start=data_min_day_start,
+        )
+    return _build_subday_prev_bounds(
+        bounds.start_ts, now_ts + 1, label="较前一时段", tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
+    )
+
+
 def _resolve_prev_bounds(
     params: Any,
     bounds: _TimeBounds,
@@ -145,15 +174,12 @@ def _resolve_prev_bounds(
     """Resolve Period-over-Period comparison window for calendar days, rolling 24h, and custom spans."""
     if params.preset == "all":
         return None
-    tz = params.tz_offset
-    tz_info = _get_zoneinfo(params.tz)
-    now_ts = params.now_ts
+    tz, tz_info, now_ts = params.tz_offset, _get_zoneinfo(params.tz), params.now_ts
     data_min_day_start = (
         _local_day_start_epoch(_local_day_str(min_ts, tz, tz_info), tz, tz_info)
         if min_ts is not None
         else None
     )
-
     if bounds.is_rolling_24h:
         if bounds.start_ts is not None and bounds.end_ts is not None:
             cur_start, cur_end = bounds.start_ts, bounds.end_ts
@@ -163,23 +189,13 @@ def _resolve_prev_bounds(
         return _build_subday_prev_bounds(
             cur_start, cur_end, label="较前 24h", tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
         )
-
-    s_day, e_day = bounds.start_day, bounds.end_day
     if bounds.start_ts is not None and bounds.end_ts is None:
-        if bounds.start_ts > now_ts or not s_day:
-            return None
-        if bounds.start_ts == _local_day_start_epoch(s_day, tz, tz_info):
-            today_str = _local_day_str(now_ts, tz, tz_info)
-            return _build_calendar_day_prev_bounds(
-                params, s_day, today_str, now_ts=now_ts, tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
-            )
-        return _build_subday_prev_bounds(
-            bounds.start_ts, now_ts + 1, label="较前一时段", tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
+        return _resolve_open_start_prev_bounds(
+            params, bounds, now_ts=now_ts, tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
         )
-
+    s_day, e_day = bounds.start_day, bounds.end_day
     if not s_day or not e_day:
         return None
-
     if bounds.start_ts is not None and bounds.end_ts is not None:
         is_whole_days = (
             bounds.start_ts == _local_day_start_epoch(s_day, tz, tz_info)
@@ -194,7 +210,6 @@ def _resolve_prev_bounds(
             return _build_subday_prev_bounds(
                 bounds.start_ts, eff_end, label="较前一时段", tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
             )
-
     return _build_calendar_day_prev_bounds(
         params, s_day, e_day, now_ts=now_ts, tz=tz, tz_info=tz_info, data_min_day_start=data_min_day_start
     )

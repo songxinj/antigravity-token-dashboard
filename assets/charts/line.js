@@ -58,18 +58,56 @@
     return { series: series, hasValid: hasValid, minVal: minVal, maxVal: maxVal };
   }
 
+  function computeSignedNiceTicks(minVal, maxVal, integerTicks) {
+    var halfSpan = (maxVal / 2) - (minVal / 2);
+    if (!Number.isFinite(halfSpan) || !(halfSpan > 0)) {
+      var base = Number.isFinite(minVal) ? minVal : 0;
+      return { yMin: base, yMax: base + 1, scale: { max: base + 1, ticks: [base, base + 1] } };
+    }
+    var rawSpan = halfSpan * 2;
+    if (!Number.isFinite(rawSpan)) {
+      return { yMin: minVal, yMax: maxVal, scale: { max: maxVal, ticks: [minVal, 0, maxVal] } };
+    }
+    var rough = niceScale(rawSpan, 4, integerTicks);
+    var step = rough.ticks.length > 1 ? (rough.ticks[1] - rough.ticks[0]) : (rawSpan / 4);
+    if (!Number.isFinite(step) || !(step > 0)) step = rawSpan / 4;
+    var yMin = Math.floor(minVal / step + 1e-9) * step;
+    var yMax = Math.ceil(maxVal / step - 1e-9) * step;
+    if (!Number.isFinite(yMin) || !Number.isFinite(yMax) || !(yMax > yMin)) {
+      return { yMin: minVal, yMax: maxVal, scale: { max: maxVal, ticks: [minVal, maxVal] } };
+    }
+    var useFixed = step >= 1e-18 && step < 1e20;
+    var decimals = useFixed ? Math.min(20, Math.max(0, 1 - Math.floor(Math.log10(step)))) : 0;
+    var count = Math.min(20, Math.max(1, Math.round((yMax - yMin) / step)));
+    var tickStep = (yMax - yMin) / count;
+    var ticks = [];
+    for (var i = 0; i <= count; i++) {
+      var tv = i === count ? yMax : (yMin + i * tickStep);
+      ticks.push(useFixed ? Number(tv.toFixed(decimals)) : tv);
+    }
+    return { yMin: ticks[0], yMax: ticks[ticks.length - 1], scale: { max: ticks[ticks.length - 1], ticks: ticks } };
+  }
+
   function computeLineScale(minVal, maxVal, integerTicks) {
+    if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) {
+      var fallback = niceScale(1, 4, integerTicks);
+      return { scale: fallback, yMin: 0, yMax: fallback.max };
+    }
     if (minVal >= 0) {
       var scale0 = niceScale(maxVal > 0 ? maxVal : 1, 4, integerTicks);
       return { scale: scale0, yMin: 0, yMax: scale0.max };
     }
-    var padSpan = (maxVal - minVal) > 0 ? (maxVal - minVal) : 1;
-    var yMax = minVal + padSpan;
-    return {
-      yMin: minVal,
-      yMax: yMax,
-      scale: { max: yMax, ticks: [minVal, minVal + padSpan * 0.25, minVal + padSpan * 0.5, minVal + padSpan * 0.75, yMax] }
-    };
+    return computeSignedNiceTicks(minVal, maxVal, integerTicks);
+  }
+
+  function projectLineY(val, padT, plotH, dom) {
+    var span = dom.yMax - dom.yMin;
+    if (!Number.isFinite(span) || !(span > 0)) {
+      var halfSpan = (dom.yMax / 2) - (dom.yMin / 2);
+      if (!Number.isFinite(halfSpan) || !(halfSpan > 0)) return padT + plotH / 2;
+      return padT + plotH - (((val / 2) - (dom.yMin / 2)) / halfSpan) * plotH;
+    }
+    return padT + plotH - ((val - dom.yMin) / span) * plotH;
   }
 
   function drawSignedYAxis(svg, tokens, padL, padT, plotW, plotH, dom, formatFn) {
@@ -80,7 +118,7 @@
     var axisG = createSvgEl('g');
     for (var gi = 0; gi < dom.scale.ticks.length; gi++) {
       var tickV = dom.scale.ticks[gi];
-      var gy = padT + plotH - ((tickV - dom.yMin) / (dom.yMax - dom.yMin)) * plotH;
+      var gy = projectLineY(tickV, padT, plotH, dom);
       axisG.appendChild(createSvgEl('line', {
         x1: padL, y1: gy.toFixed(1), x2: padL + plotW, y2: gy.toFixed(1),
         stroke: tokens.grid, 'stroke-width': gi === 0 ? '1.2' : '1', 'stroke-dasharray': gi === 0 ? null : '3 3'
@@ -107,7 +145,7 @@
         continue;
       }
       var px = geom.padL + (pi + 0.5) * geom.step;
-      var py = geom.padT + geom.plotH - ((pv - dom.yMin) / (dom.yMax - dom.yMin)) * geom.plotH;
+      var py = projectLineY(pv, geom.padT, geom.plotH, dom);
       var ptObj = { x: px, y: py, val: pv };
       sr.points[pi] = ptObj;
       currentSeg.push(ptObj);

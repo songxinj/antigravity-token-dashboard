@@ -11,10 +11,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from collector.queries.filters import QueryParams
-from collector.queries.overview_cells import _OverviewAccum, _query_scoped_heatmap
+from collector.queries.overview_cells import (
+    _OverviewAccum,
+    _query_heatmap_for_bounds,
+    _query_scoped_heatmap,
+)
 from collector.queries.pop_bounds import _resolve_time_bounds
 from collector.queries.summaries import _build_heatmap_summary
 from collector.queries.time_math import _TimeBounds
+from collector.queries.timelines import _build_daily_timeline_keys
 
 MAX_HEATMAP_CACHE_ENTRIES = 32
 
@@ -178,9 +183,77 @@ def resolve_overview_heatmap(
     )
 
 
+def _resolve_follow_standalone_heatmap(
+    conn: sqlite3.Connection,
+    params: QueryParams,
+    *,
+    min_ts: int | None,
+    max_ts: int | None,
+    tz: int,
+    tz_info: Any,
+) -> dict[str, Any]:
+    bounds = _resolve_time_bounds(params)
+    hm_heat, hm_reqs, hm_days, hm_min, hm_max = _query_heatmap_for_bounds(
+        conn, params, bounds, min_ts, max_ts, tz, tz_info
+    )
+    daily_stub = {hm_min: []} if hm_min and hm_min == hm_max else {}
+    daily_keys = _build_daily_timeline_keys(
+        daily_stub, hm_min, hm_max,
+        "" if params.preset == "all" else bounds.start_day,
+        "" if params.preset == "all" else bounds.end_day,
+    )
+    explicit_single = (
+        (not bounds.is_rolling_24h) and params.preset != "all"
+        and bool(bounds.start_day) and bounds.start_day == bounds.end_day
+    )
+    is_single = (not bounds.is_rolling_24h) and bool(
+        explicit_single or (len(daily_keys) == 1 and hm_min == hm_max)
+    )
+    single_date = bounds.start_day if explicit_single else (daily_keys[0] if len(daily_keys) == 1 else "")
+    return _build_heatmap_summary(
+        hm_heat, hm_reqs, scope="follow", active_days=hm_days, min_day=hm_min, max_day=hm_max,
+        is_single_day=is_single, single_day_date=single_date if is_single else "",
+    )
+
+
+def resolve_standalone_heatmap(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    data_version: str,
+    params: QueryParams,
+    *,
+    min_ts: int | None,
+    max_ts: int | None,
+    tz: int,
+    tz_info: Any,
+    query_fn: Callable[..., HeatmapMatrixResult] = _query_scoped_heatmap,
+) -> dict[str, Any]:
+    """Resolve standalone `/api/heatmap` summary sharing the same LRU cache as `/api/overview`."""
+    hm_scope = params.heatmap_scope
+    if hm_scope == "follow":
+        return _resolve_follow_standalone_heatmap(
+            conn, params, min_ts=min_ts, max_ts=max_ts, tz=tz, tz_info=tz_info
+        )
+    hm_bounds = _resolve_time_bounds(replace(params, preset=hm_scope, start=None, end=None))
+    cache_key = _build_heatmap_cache_key(db_path, data_version, params, hm_bounds, tz, tz_info) if data_version else None
+    cached = _get_cached_heatmap(cache_key) if cache_key is not None else None
+    if cached is not None:
+        hm_heat, hm_reqs, hm_days, hm_min, hm_max = cached
+    else:
+        res = query_fn(conn, params, min_ts, max_ts, tz, tz_info)
+        if cache_key is not None:
+            _store_cached_heatmap(cache_key, res)
+        hm_heat, hm_reqs, hm_days, hm_min, hm_max = res
+    return _build_heatmap_summary(
+        hm_heat, hm_reqs, scope=hm_scope, active_days=hm_days, min_day=hm_min, max_day=hm_max,
+        is_single_day=False, single_day_date="",
+    )
+
+
 __all__ = [
     "MAX_HEATMAP_CACHE_ENTRIES",
     "clear_heatmap_cache",
     "get_heatmap_cache_stats",
     "resolve_overview_heatmap",
+    "resolve_standalone_heatmap",
 ]

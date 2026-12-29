@@ -24,6 +24,7 @@ class RawRecord(NamedTuple):
     out: int
     dur_s: int | float
     kind: int = KIND_REGULAR
+    ttft_s: float = 0.0
 
 
 class RawToolCall(NamedTuple):
@@ -104,6 +105,49 @@ class NativeDbExtraction(_NativeDbExtractionBase):
         obj.first_user_clean_len = max(0, int(first_user_clean_len))
         obj.inc_state = inc_state
         return obj
+
+    def _extra_state(self) -> tuple[Any, ...]:
+        return (
+            self.raw_tools,
+            self.transcript_ok,
+            self.record_steps,
+            self.model_ctx_limits,
+            self.first_user_clean_len,
+            self.inc_state,
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, NativeDbExtraction):
+            return super().__eq__(other) and self._extra_state() == other._extra_state()
+        return super().__eq__(other)
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    def _replace(self, **kwds: Any) -> NativeDbExtraction:
+        base_vals = [kwds.pop(name, getattr(self, name)) for name in self._fields]
+        extra = {
+            "raw_tools": kwds.pop("raw_tools", self.raw_tools),
+            "transcript_ok": kwds.pop("transcript_ok", self.transcript_ok),
+            "record_steps": kwds.pop("record_steps", self.record_steps),
+            "model_ctx_limits": kwds.pop("model_ctx_limits", self.model_ctx_limits),
+            "first_user_clean_len": kwds.pop("first_user_clean_len", self.first_user_clean_len),
+            "inc_state": kwds.pop("inc_state", self.inc_state),
+        }
+        if kwds:
+            raise ValueError(f"Got unexpected field names: {list(kwds)!r}")
+        return type(self)(*base_vals, **extra)
+
+    def __copy__(self) -> NativeDbExtraction:
+        return self._replace()
+
+    def __repr__(self) -> str:
+        base = super().__repr__()[:-1]
+        return (
+            f"{base}, raw_tools={self.raw_tools!r}, transcript_ok={self.transcript_ok!r}, "
+            f"record_steps={self.record_steps!r}, model_ctx_limits={self.model_ctx_limits!r}, "
+            f"first_user_clean_len={self.first_user_clean_len!r}, inc_state={self.inc_state!r})"
+        )
 
 
 class ExtractedConversation(NamedTuple):

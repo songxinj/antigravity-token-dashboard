@@ -14,6 +14,28 @@
     { key: 'other', label: '其他工具', darkColor: '#8f96a6', lightColor: '#71717a' }
   ];
 
+  var TOOL_CATEGORY_ICON_PATHS = {
+    exec: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 10 3 2.5L7 15m5 0h5"/>',
+    read: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    agent: '<circle cx="9" cy="7" r="3"/><path d="M3 20v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1"/><circle cx="17.5" cy="9" r="2.2"/><path d="M17.5 14a3.5 3.5 0 0 1 3.5 3.5V20"/>',
+    plan: '<path d="m4 6.5 1.5 1.5L8.5 5M12 6.5h8M4 12.5l1.5 1.5L8.5 11M12 12.5h8M12 18.5h8"/><circle cx="6" cy="18.5" r="1.4"/>',
+    mcp: '<path d="M12 22v-5M9 8V3m6 5V3M6 8h12v4a6 6 0 0 1-12 0z"/>',
+    other: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.1-3.1a5.5 5.5 0 0 1-7.4 7.4L6.8 20.2a2.1 2.1 0 0 1-3-3l6.6-6.6a5.5 5.5 0 0 1 7.4-7.4z"/>'
+  };
+
+  function getToolCategoryIconSvg(catKey, className) {
+    var key = (typeof catKey === 'string' && Object.prototype.hasOwnProperty.call(TOOL_CATEGORY_ICON_PATHS, catKey))
+      ? catKey
+      : 'other';
+    var cls = (className === 'tools-cat-icon' || className === 'tools-row-icon') ? className : 'tools-cat-icon';
+    var sz = cls === 'tools-row-icon' ? '14' : '15';
+    return '<svg class="' + cls + '" viewBox="0 0 24 24" width="' + sz + '" height="' + sz +
+      '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      TOOL_CATEGORY_ICON_PATHS[key] + '</svg>';
+  }
+
   var TOOL_CATEGORY_BY_KEY = Object.create(null);
   for (var ci = 0; ci < TOOL_CATEGORY_DEFS.length; ci++) {
     TOOL_CATEGORY_BY_KEY[TOOL_CATEGORY_DEFS[ci].key] = TOOL_CATEGORY_DEFS[ci];
@@ -155,9 +177,10 @@
     var totalDurSec = Number(raw.total_dur_s) || 0;
     var totalTokens = Number(raw.total_tokens) || 0;
     var rawItems = Array.isArray(raw.items) ? raw.items : [];
-    var items = new Array(rawItems.length);
+    var items = [];
     for (var i = 0; i < rawItems.length; i++) {
-      items[i] = normalizeServerToolItem(rawItems[i], i, totalCalls, totalDurSec, totalTokens);
+      if (!rawItems[i] || typeof rawItems[i] !== 'object') continue;
+      items.push(normalizeServerToolItem(rawItems[i], i, totalCalls, totalDurSec, totalTokens));
     }
     return {
       totalCalls: totalCalls,
@@ -243,6 +266,7 @@
 
   App.TOOL_CATEGORY_DEFS = TOOL_CATEGORY_DEFS;
   App.getToolCategory = getToolCategory;
+  App.getToolCategoryIconSvg = getToolCategoryIconSvg;
   App.createEmptyToolsSummary = createEmptyToolsSummary;
   App.normalizeServerToolsSummary = normalizeServerToolsSummary;
   App.getToolMetricValue = getToolMetricValue;

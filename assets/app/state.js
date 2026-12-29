@@ -38,9 +38,9 @@
   var HOUR_LABELS = Array.from({ length: 24 }, function (_, i) {
     return (i < 10 ? '0' : '') + i;
   });
-  var HOUR_AXIS_LABELS = HOUR_LABELS.map(function (h) { return h + ':00'; });
 
   var SPEED_BIN_LABELS = ['<10', '10–25', '25–50', '50–75', '75–100', '100–150', '150–200', '200–300', '300+'];
+  var TTFT_BIN_LABELS = ['<1s', '1–2s', '2–5s', '5–10s', '10–20s', '20s+'];
   var SPEED_CHART_HEIGHT = 240;
   var TREND_CHART_HEIGHT = 224;
   var WS_DEFAULT_LIMIT = 9;
@@ -53,8 +53,6 @@
     { name: '晚间', range: '18–24时', start: 18, end: 23 }
   ];
 
-  // 时间戳合法区间：2000-01-01 之后、当前时间 + 366 天之前
-  var MIN_VALID_TS = 946684800;
   var SYNC_TIMEOUT_MS = { incremental: 5 * 60 * 1000, full: 15 * 60 * 1000 };
   var DATA_TIMEOUT_MS = 60 * 1000;
 
@@ -72,12 +70,15 @@
     'startDateWrap', 'startDateField', 'startDate', 'startDateBtn', 'startDateError', 'startCalPopover',
     'endDateWrap', 'endDateField', 'endDate', 'endDateBtn', 'endDateError', 'endCalPopover',
     'modelFilterWrap', 'modelFilterBtn', 'modelFilterText', 'modelFilterMenu',
-    'modelSearchInput', 'modelSelectAll', 'modelClearAll', 'modelSelectedCount', 'modelCheckboxList',
+    'modelSearchInput', 'modelSelectAll', 'modelClearAll', 'modelSelectedCount', 'modelGroupBar', 'modelCheckboxList',
     'workspaceFilterWrap', 'workspaceFilterBtn', 'workspaceFilterText', 'workspaceFilterMenu',
     'workspaceSearchInput', 'workspaceSelectAll', 'workspaceClearAll', 'workspaceSelectedCount', 'workspaceOptionList',
     'resetFiltersBtn',
     'emptyState', 'emptySyncBtn', 'dashboardContent',
-    'kpiValTotal', 'kpiExactTotal', 'kpiSubTotal', 'kpiDeltaTotal', 'sparkTotal',
+    'quotaStrip', 'quotaStatusNote', 'quotaSummaryPills', 'quotaUpdatedAt',
+    'quotaCollapseBtn', 'quotaBody', 'quotaGroups',
+    'kpiValTotal', 'kpiExactTotal', 'kpiSubTotal', 'kpiDeltaTotal', 'sparkTotal', 'tokenTrack',
+    'kpiSubTtft', 'kpiDeltaTtft', 'sparkTtft',
     'kpiValInput', 'kpiExactInput', 'kpiSubInput', 'kpiDeltaInput', 'sparkInput',
     'kpiValCache', 'kpiExactCache', 'kpiSubCache', 'kpiDeltaCache', 'sparkCache',
     'kpiValOutput', 'kpiExactOutput', 'kpiSubOutput', 'kpiDeltaOutput', 'sparkOutput',
@@ -85,7 +86,7 @@
     'kpiValConversations', 'kpiExactConversations', 'kpiSubConversations', 'kpiDeltaConversations', 'sparkConversations',
     'kpiValCacheRate', 'kpiExactCacheRate', 'kpiSubCacheRate', 'kpiDeltaCacheRate', 'sparkCacheRate',
     'kpiValAvg', 'kpiExactAvg', 'kpiSubAvg', 'kpiDeltaAvg', 'sparkAvg',
-    'kpiCardSpeed', 'kpiValSpeed', 'kpiExactSpeed', 'kpiSubSpeed', 'kpiDeltaSpeed', 'sparkSpeed',
+    'kpiCardSpeed', 'kpiValSpeed', 'kpiValTtft', 'kpiSubSpeed', 'kpiDeltaSpeed', 'sparkSpeed',
     'costStrip', 'costStripNote', 'costCurrencyGroup', 'openPricingBtn',
     'costDeltaTotal', 'costValTotal', 'costSubTotal',
     'costValSaved', 'costSavedBadge', 'costSubSaved',
@@ -95,17 +96,20 @@
     'speedSection', 'speedInfoWrap', 'speedInfoBtn', 'speedInfoPopover', 'speedSampleBadge',
     'speedValWeighted', 'speedSubWeighted', 'speedValP50', 'speedSubP50',
     'speedValP90', 'speedSubP90', 'speedValAvgDur', 'speedSubAvgDur', 'speedValCoverage', 'speedSubCoverage',
+    'speedValTtftP50', 'speedSubTtftP50', 'speedValTtftP90', 'speedSubTtftP90', 'speedValTtftAvg', 'speedSubTtftAvg',
     'speedTrendTitle', 'speedTrendSub', 'chartSpeedTrend',
-    'chartSpeedHist', 'chartSpeedModels', 'chartSpeedModels2', 'speedModelsSub',
+    'chartSpeedHist', 'ttftTrendTitle', 'ttftTrendSub', 'chartTtftTrend', 'chartTtftHist',
+    'speedModelsTitle', 'speedModelsModeGroup', 'chartSpeedModels', 'chartSpeedModels2', 'speedModelsSub',
     'trendTitle', 'trendSub', 'trendLegend', 'trendModeGroup', 'chartTrend',
     'modelsSub', 'chartModels', 'heatmapLayout', 'heatmapSub', 'heatmapScopePill', 'heatmapScopeGroup',
     'heatmapMetricGroup', 'wsToggleAllBtn', 'heatmapLegend', 'heatmapInsights', 'chartHeatmap', 'workspacesSub', 'chartWorkspaces',
     'toolsSection', 'toolsInfoWrap', 'toolsInfoBtn', 'toolsInfoPopover', 'toolsBadge', 'toolsMetricSwitch',
-    'toolsValCalls', 'toolsSubCalls', 'toolsValSuccess', 'toolsSubSuccess', 'toolsValDur', 'toolsSubDur', 'toolsValTokens', 'toolsSubTokens',
+    'toolsStats', 'toolsValCalls', 'toolsSubCalls', 'toolsValSuccess', 'toolsSubSuccess', 'toolsValDur', 'toolsSubDur', 'toolsValTokens', 'toolsSubTokens',
     'toolsPanel', 'toolsMixSub', 'toolsCatClearBtn', 'toolsCatGrid', 'toolsBoardTitle', 'toolsBoardSub',
     'toolsBoard', 'toolsBoardFoot', 'toolsMoreBtn', 'toolsMoreText', 'toolsOpenTableBtn',
+    'toolsEmpty', 'toolsEmptyTitle', 'toolsEmptyDesc', 'toolsEmptyDims', 'toolsEmptyActions', 'toolsEmptyAllTimeBtn', 'toolsEmptyResetScopeBtn',
     'tableTabGroup', 'tabBtnConv', 'tabBtnModel', 'tabBtnTool', 'tabConvCount', 'tabModelCount', 'tabToolCount',
-    'tableCountBadge', 'convSearchInput', 'convSearchClear', 'exportCsvBtn',
+    'tableCountBadge', 'convSearchInput', 'convSearchClear',
     'convTablePanel', 'convTableBody', 'tableEmptyMsg', 'paginationInfo', 'pageSizeSelect', 'paginationControls',
     'modelTablePanel', 'modelTableBody', 'modelTableEmptyMsg', 'modelTableFoot', 'modelTableFootInfo',
     'toolTablePanel', 'toolTableBody', 'toolTableEmptyMsg', 'toolTableFoot', 'toolTableFootInfo',
@@ -116,6 +120,7 @@
     'drawerModelSub', 'drawerModelBreakdown',
     'drawerToolSection', 'drawerToolSub', 'drawerToolMetricGroup', 'drawerToolSummary', 'drawerToolBreakdown',
     'drawerChartCount', 'drawerRequestChart', 'drawerSpeedCount', 'drawerSpeedChart',
+    'drawerTtftSection', 'drawerTtftCount', 'drawerTtftChart',
     'syncGuideBackdrop', 'syncGuideModal', 'syncGuideCloseBtn', 'syncGuideCancelBtn',
     'pricingBackdrop', 'pricingModal', 'pricingModalSub', 'pricingCloseBtn', 'pricingCurrencyGroup', 'pricingRateInput',
     'pricingSearchInput', 'pricingSyncBtn', 'pricingAutoSyncToggle', 'pricingTableBody', 'pricingEmptyMsg',
@@ -123,18 +128,18 @@
     'quickNavDock', 'quickNavIndicator', 'quickNavTopBtn', 'toastBox'
   ];
 
+  // 按 筛选/数据状态、UI/浮层状态、运行时句柄 三层分组，保持扁平属性向后兼容
   var state = {
+    // 1. 业务数据与筛选状态
     dataMode: 'server',
     serverMeta: null,
     dataVersion: '',
-    serverConvPage: null,
-    convPageDirty: false,
-    convLoading: false,
-    drawerLoading: false,
-    csvExporting: false,
     raw: null,
-    lastRenderHourKey: '',
-    lastRenderMinuteKey: '',
+    agg: null,
+    serverConvPage: null,
+    filteredRows: [],
+    filteredModelRows: [],
+    filteredToolRows: [],
     globalMinDate: '',
     globalMaxDate: '',
     sortedModels: [],
@@ -147,19 +152,9 @@
     rolling24hEndSec: 0,
     selectedModels: new Set(),
     modelSearch: '',
+    modelCategoryFilter: 'all',
     selectedWorkspaces: new Set(),
     workspaceSearch: '',
-    wsExpanded: false,
-    wsVisibleItems: [],
-    trendMode: 'split',
-    heatmapScope: 'all',
-    heatmapMetric: 'tokens',
-    toolsMetricMode: 'calls',
-    toolsCategory: null,
-    toolsShowAll: false,
-    toolsOpenKey: null,
-    toolsCategoryMap: {},
-    drawerToolMetric: 'calls',
     tableTab: 'conv',
     search: '',
     modelTableSearch: '',
@@ -172,6 +167,30 @@
     toolSortDir: 'desc',
     page: 1,
     pageSize: PAGE_SIZE,
+    pricing: {
+      currency: 'USD',
+      rate: DEFAULT_USD_CNY_RATE,
+      rateCustom: false,
+      autoSync: false,
+      overrides: Object.create(null),
+      live: null
+    },
+    quota: null,
+
+    // 2. 视图模式、抽屉与浮层 UI 状态
+    quotaPopoverOpen: false,
+    wsExpanded: false,
+    wsVisibleItems: [],
+    trendMode: 'split',
+    speedModelsMode: 'speed',
+    heatmapScope: 'all',
+    heatmapMetric: 'tokens',
+    toolsMetricMode: 'calls',
+    toolsCategory: null,
+    toolsShowAll: false,
+    toolsOpenKey: null,
+    toolsCategoryMap: {},
+    drawerToolMetric: 'calls',
     activePopover: null,
     wsFocusIdx: -1,
     modelFocusIdx: -1,
@@ -182,46 +201,43 @@
       ymDecadeStart: Math.floor(new Date().getFullYear() / 12) * 12,
       kbdDate: ''
     },
+    syncGuideOpen: false,
+    pricingModalOpen: false,
+    pricingDirty: false,
+    pricingSearch: '',
+    pricingFamilies: [],
+    overlayLocked: false,
+    drawer: null,
+    drawerItems: null,
+    drawerTools: null,
+    drawerHasSubs: false,
+    drawerLastSubId: '',
+    drawerReturnFocusEl: null,
+    modalReturnFocusEl: null,
+    pricingReturnFocusEl: null,
+    qnavActiveId: 'kpiGrid',
+
+    // 3. 运行时同步标志、时钟与异步定时器/rAF 句柄
+    lastRenderHourKey: '',
+    lastRenderMinuteKey: '',
+    convPageDirty: false,
+    convLoading: false,
+    drawerLoading: false,
+    quotaLoading: false,
     syncAvailable: false,
     isSyncing: false,
     autoSyncSec: 0,
     autoSyncTimerId: null,
     lastSyncDoneAt: 0,
     lastSyncMs: null,
-    syncGuideOpen: false,
-    pricingModalOpen: false,
-    pricingDirty: false,
     pricingSyncing: false,
     pricingInitAttempted: false,
     pricingDebounceTimer: null,
-    overlayLocked: false,
-    pricingSearch: '',
-    pricingFamilies: [],
-    pricing: {
-      currency: 'USD',
-      rate: DEFAULT_USD_CNY_RATE,
-      autoSync: false,
-      overrides: Object.create(null),
-      live: null
-    },
-    drawerReturnFocusEl: null,
-    modalReturnFocusEl: null,
-    pricingReturnFocusEl: null,
-    agg: null,
-    filteredRows: [],
-    filteredModelRows: [],
-    filteredToolRows: [],
-    drawer: null,
-    drawerItems: null,
-    drawerTools: null,
-    drawerHasSubs: false,
-    drawerLastSubId: '',
     copyTimer: null,
     recomputeRafId: null,
     modelSearchDebounceTimer: null,
     wsSearchDebounceTimer: null,
     searchDebounceTimer: null,
-    qnavActiveId: 'kpiGrid',
     qnavLockUntil: 0,
     qnavScrollRafId: 0,
     qnavAnimRafId: 0
@@ -239,6 +255,7 @@
     }
     dom.presetButtons = queryList(dom.datePresetGroup, '.seg-btn');
     dom.trendModeButtons = queryList(dom.trendModeGroup, '.seg-btn[data-trend-mode]');
+    dom.speedModelsModeButtons = queryList(dom.speedModelsModeGroup, '.seg-btn[data-speed-rank]');
     dom.heatmapScopeButtons = queryList(dom.heatmapScopeGroup, '.seg-btn[data-heatmap-scope]');
     dom.heatmapMetricButtons = queryList(dom.heatmapMetricGroup, '.seg-btn[data-heatmap-metric]');
     dom.autoSyncItems = queryList(dom.autoSyncMenu, '.auto-sync-item[data-auto-sec]');
@@ -267,14 +284,13 @@
   App.WEEKDAY_LABELS = WEEKDAY_LABELS;
   App.CAL_WEEKDAYS = CAL_WEEKDAYS;
   App.HOUR_LABELS = HOUR_LABELS;
-  App.HOUR_AXIS_LABELS = HOUR_AXIS_LABELS;
   App.SPEED_BIN_LABELS = SPEED_BIN_LABELS;
+  App.TTFT_BIN_LABELS = TTFT_BIN_LABELS;
   App.SPEED_CHART_HEIGHT = SPEED_CHART_HEIGHT;
   App.TREND_CHART_HEIGHT = TREND_CHART_HEIGHT;
   App.WS_DEFAULT_LIMIT = WS_DEFAULT_LIMIT;
   App.QNAV_SECTIONS = QNAV_SECTIONS;
   App.HEAT_PERIODS = HEAT_PERIODS;
-  App.MIN_VALID_TS = MIN_VALID_TS;
   App.SYNC_TIMEOUT_MS = SYNC_TIMEOUT_MS;
   App.DATA_TIMEOUT_MS = DATA_TIMEOUT_MS;
   App.CHECK_SVG = CHECK_SVG;

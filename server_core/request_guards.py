@@ -35,13 +35,16 @@ def _coerce_bool_value(val: Any) -> bool | None:
     return None
 
 
-def _parse_bool_flag(raw_query: str, body_bytes: bytes, key: str, default: bool) -> bool:
-    parsed_body = parse_json_object_body(body_bytes)
-    if raw_query:
-        for raw_val in urllib.parse.parse_qs(raw_query, keep_blank_values=False).get(key, []):
-            coerced = _coerce_bool_value(raw_val)
-            if coerced is not None:
-                return coerced
+def _extract_bool_flag(
+    qs: dict[str, list[str]],
+    parsed_body: dict[str, Any],
+    key: str,
+    default: bool,
+) -> bool:
+    for raw_val in qs.get(key, []):
+        coerced = _coerce_bool_value(raw_val)
+        if coerced is not None:
+            return coerced
     if key in parsed_body:
         coerced = _coerce_bool_value(parsed_body.get(key))
         if coerced is not None:
@@ -49,9 +52,24 @@ def _parse_bool_flag(raw_query: str, body_bytes: bytes, key: str, default: bool)
     return default
 
 
+def _parse_bool_flag(raw_query: str, body_bytes: bytes, key: str, default: bool) -> bool:
+    parsed_body = parse_json_object_body(body_bytes)
+    qs = urllib.parse.parse_qs(raw_query, keep_blank_values=False) if raw_query else {}
+    return _extract_bool_flag(qs, parsed_body, key, default)
+
+
 def parse_sync_full_flag(raw_query: str, body_bytes: bytes) -> bool:
     """Parse full-sync flag from `?full=1|true` query param or JSON body `{"full": true}`."""
     return _parse_bool_flag(raw_query, body_bytes, "full", False)
+
+
+def parse_quota_refresh_flags(raw_query: str, body_bytes: bytes) -> tuple[bool, bool]:
+    """Parse `(async_mode, force)` flags for `POST /api/quota/refresh` from query or JSON body."""
+    parsed_body = parse_json_object_body(body_bytes)
+    qs = urllib.parse.parse_qs(raw_query, keep_blank_values=False) if raw_query else {}
+    async_mode = _extract_bool_flag(qs, parsed_body, "async", False)
+    force = _extract_bool_flag(qs, parsed_body, "force", False)
+    return async_mode, force
 
 
 def parse_pricing_sync_families(body_bytes: bytes) -> list[str]:
@@ -77,6 +95,16 @@ def parse_pricing_sync_families(body_bytes: bytes) -> list[str]:
     return families
 
 
+def _header_values(headers: Any, name: str) -> list[str]:
+    """Return all raw values for `name` (supporting both `HTTPMessage.get_all` and plain dicts)."""
+    get_all = getattr(headers, "get_all", None)
+    if callable(get_all):
+        vals = get_all(name)
+        return [str(v) for v in vals] if vals else []
+    single = headers.get(name)
+    return [str(single)] if single is not None else []
+
+
 def is_allowed_loopback_host(host_header: str | None, port: int) -> bool:
     host = (host_header or "").strip().lower()
     return host in {
@@ -87,6 +115,14 @@ def is_allowed_loopback_host(host_header: str | None, port: int) -> bool:
         "[::1]",
         f"[::1]:{port}",
     }
+
+
+def is_allowed_loopback_headers(headers: Any, port: int) -> bool:
+    """Reject missing or duplicate `Host` headers and require an allowed loopback `Host`."""
+    hosts = _header_values(headers, "Host")
+    if len(hosts) != 1:
+        return False
+    return is_allowed_loopback_host(hosts[0], port)
 
 
 def is_cross_site_request(sec_fetch_site: str | None) -> bool:
@@ -109,6 +145,50 @@ def is_json_content_type(content_type_header: str | None) -> bool:
     return media == "application/json"
 
 
+def _validate_transfer_encoding(headers: Any) -> tuple[int, str] | None:
+    te_vals = _header_values(headers, "Transfer-Encoding")
+    if not te_vals:
+        return None
+    if len(te_vals) > 1:
+        return 413, "不支持流式分块请求体"
+    tokens = [tok.strip().lower() for tok in te_vals[0].split(",") if tok.strip()]
+    if tokens and any(tok != "identity" for tok in tokens):
+        return 413, "不支持流式分块请求体"
+    return None
+
+
+def validate_empty_body_headers(headers: Any) -> tuple[int, str] | None:
+    """Reject GET/HEAD requests carrying Transfer-Encoding or non-zero/invalid Content-Length."""
+    if _header_values(headers, "Transfer-Encoding"):
+        return 400, "GET/HEAD 请求不支持 Transfer-Encoding"
+    cl_vals = _header_values(headers, "Content-Length")
+    if not cl_vals:
+        return None
+    if len(cl_vals) > 1:
+        return 400, "重复的 Content-Length"
+    cleaned = cl_vals[0].strip()
+    if not cleaned or not (cleaned.isascii() and cleaned.isdigit()):
+        return 400, "无效的 Content-Length"
+    if int(cleaned) != 0:
+        return 400, "GET/HEAD 请求不允许携带请求体"
+    return None
+
+
+def _parse_strict_content_length(headers: Any, max_body_bytes: int) -> tuple[int, str, int]:
+    cl_vals = _header_values(headers, "Content-Length")
+    if not cl_vals:
+        return 200, "", 0
+    if len(cl_vals) > 1:
+        return 400, "重复的 Content-Length", 0
+    cleaned = cl_vals[0].strip()
+    if not cleaned or not (cleaned.isascii() and cleaned.isdigit()):
+        return 400, "无效的 Content-Length", 0
+    length = int(cleaned)
+    if length > max_body_bytes:
+        return 413, "请求体超过 64KB 上限", 0
+    return 200, "", length
+
+
 def read_bounded_request_body(
     headers: Any,
     rfile: Any,
@@ -116,23 +196,13 @@ def read_bounded_request_body(
     max_body_bytes: int,
 ) -> tuple[int, str, bytes]:
     """Read request body up to `max_body_bytes`; return `(status, error_msg, body_bytes)`."""
-    te = (headers.get("Transfer-Encoding") or "").strip().lower()
-    if te and te != "identity":
-        return 413, "不支持流式分块请求体", b""
+    te_err = _validate_transfer_encoding(headers)
+    if te_err is not None:
+        return te_err[0], te_err[1], b""
 
-    raw_len = headers.get("Content-Length")
-    if not raw_len:
-        return 200, "", b""
-    try:
-        length = int(raw_len.strip())
-    except ValueError:
-        return 400, "无效的 Content-Length", b""
-    if length < 0:
-        return 400, "无效的 Content-Length", b""
-    if length > max_body_bytes:
-        return 413, "请求体超过 64KB 上限", b""
-    if length == 0:
-        return 200, "", b""
+    st, err, length = _parse_strict_content_length(headers, max_body_bytes)
+    if st != 200 or length == 0:
+        return st, err, b""
 
     chunks: list[bytes] = []
     remaining = length

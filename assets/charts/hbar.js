@@ -7,15 +7,12 @@
   var safeNumber = H.safeNumber;
   var safeColor = H.safeColor;
   var fmt = H.fmt;
-  var fmtFull = H.fmtFull;
   var getActivePalette = H.getActivePalette;
   var createSvgEl = H.createSvgEl;
   var createResponsiveSvg = H.createResponsiveSvg;
   var resolveWidth = H.resolveWidth;
   var hideTooltip = H.hideTooltip;
-  var isTokenUnit = H.isTokenUnit;
   var formatTooltipValue = H.formatTooltipValue;
-  var compactFormatter = H.compactFormatter;
   var emptyMessage = H.emptyMessage;
   var addTipRow = H.addTipRow;
   var addTipTitle = H.addTipTitle;
@@ -48,36 +45,16 @@
     return { items: items, maxVal: maxVal, activeIdx: activeIdx };
   }
 
-  function measureHBarRightCols(items, topFmt, dualValue, dualIsCount) {
+  function measureHBarRightCols(items, topFmt) {
     var valTexts = new Array(items.length);
-    var exactTexts = new Array(items.length);
-    var anyExact = false;
-    var anyShare = false;
     var maxTopValW = 0;
-    var maxSubValW = 0;
-    var topFs = dualValue ? 12.5 : 12;
-
     for (var vi = 0; vi < items.length; vi++) {
       var vt = String(topFmt(items[vi].value));
       valTexts[vi] = vt;
-      var ex = (dualIsCount && fmtFull(items[vi].value) !== vt) ? fmtFull(items[vi].value) : '';
-      exactTexts[vi] = ex;
-      if (ex) anyExact = true;
-      if (items[vi].share) anyShare = true;
-      var vw = Math.ceil(estimateTextWidth(vt, topFs) * 1.12) + 14;
+      var vw = Math.ceil(estimateTextWidth(vt, 12) * 1.12) + 14;
       if (vw > maxTopValW) maxTopValW = vw;
-      if (ex) {
-        var ew = Math.ceil(estimateTextWidth(ex, 11) * 1.1) + 14;
-        if (ew > maxSubValW) maxSubValW = ew;
-      }
     }
-    return {
-      valTexts: valTexts,
-      exactTexts: exactTexts,
-      stackedRow: dualValue && (anyExact || anyShare),
-      maxTopValW: maxTopValW,
-      maxSubValW: maxSubValW
-    };
+    return { valTexts: valTexts, maxTopValW: maxTopValW };
   }
 
   function bindHBarRowEvents(cfg, rowIdx, dItem, bgEl, rowEl, rowActive) {
@@ -122,7 +99,6 @@
     var trackW = Math.max(60, vbW - padX * 2);
     var defaultColor = getActivePalette(tokens)[0];
     var accentColor = opts && opts.color ? safeColor(opts.color, defaultColor) : defaultColor;
-    var maxRankStr = String(norm.items.length + rankStart - 1);
 
     return {
       rankStart: rankStart,
@@ -133,18 +109,13 @@
         tokens: tokens, vbW: vbW, padX: padX, trackW: trackW, maxVal: maxVal,
         accentColor: accentColor,
         trackBg: tokens.light ? 'rgba(24, 24, 27, 0.05)' : 'rgba(255, 255, 255, 0.08)',
-        availLeftW: Math.max(0, trackW - measured.maxTopValW),
-        maxTopValW: measured.maxTopValW,
-        maxSubValW: measured.maxSubValW,
-        rankColW: measured.stackedRow ? Math.max(20, Math.ceil(estimateTextWidth(maxRankStr, 11.5) * 1.1) + 10) : 0
+        availLeftW: Math.max(0, trackW - measured.maxTopValW)
       },
       evtCfg: {
         svg: svg, tokens: tokens, activeIdx: norm.activeIdx, rankStart: rankStart, accentColor: accentColor,
         rawFormatOpt: rawFormatOpt, tooltipFormatOpt: tooltipFormatOpt, unit: unit,
         onItemClick: opts && typeof opts.onItemClick === 'function' ? opts.onItemClick : null,
-        tipMetricLabel: opts && typeof opts.metricLabel === 'string' && opts.metricLabel
-          ? opts.metricLabel
-          : ((isTokenUnit(unit) || !rawFormatOpt || rawFormatOpt === fmt || rawFormatOpt === fmtFull) ? 'Token 用量' : '数值')
+        tipMetricLabel: opts && typeof opts.metricLabel === 'string' && opts.metricLabel ? opts.metricLabel : '数值'
       }
     };
   }
@@ -163,11 +134,9 @@
     }
 
     var rawFormatOpt = opts && typeof opts.format === 'function' ? opts.format : null;
-    var dualValue = Boolean(opts && opts.dualValue === true);
-    var topFmt = dualValue ? compactFormatter(rawFormatOpt) : (rawFormatOpt || fmt);
-    var measured = measureHBarRightCols(norm.items, topFmt, dualValue, dualValue && topFmt === fmt);
+    var measured = measureHBarRightCols(norm.items, rawFormatOpt || fmt);
 
-    var rowH = measured.stackedRow ? 54 : 38;
+    var rowH = 38;
     var padT = 4;
     var svg = createResponsiveSvg(vbW, padT + norm.items.length * rowH + 4);
     var ctx = buildHBarContexts(svg, tokens, opts, norm, measured, vbW);
@@ -184,12 +153,7 @@
         opacity: isActive ? '1' : '0'
       });
       rowG.appendChild(bg);
-
-      if (measured.stackedRow) {
-        H.renderStackedHBarRow(rowG, ctx.rowCtx, norm.items[r], measured.valTexts[r], measured.exactTexts[r], y, r + ctx.rankStart, isActive);
-      } else {
-        H.renderCompactHBarRow(rowG, ctx.rowCtx, norm.items[r], measured.valTexts[r], y, r + ctx.rankStart, isActive);
-      }
+      H.renderCompactHBarRow(rowG, ctx.rowCtx, norm.items[r], measured.valTexts[r], y, r + ctx.rankStart, isActive);
       svg.appendChild(rowG);
       bindHBarRowEvents(ctx.evtCfg, r, norm.items[r], bg, rowG, isActive);
     }

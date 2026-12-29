@@ -286,3 +286,148 @@ test('Audit regressions: ?conv= deep-link, heatmap abort channel, URL compactnes
   assert.equal(hmRes.ok, true);
   assert.equal(fetchedUrls.length, 2);
 });
+
+test('Audit P1/P2 fixes: formatter type safety, bare start/end URL, deep-link drawer skeleton, calendar year bounds & resizeOnly redraw', async () => {
+  const ctx = createSandbox();
+  const { AgyApp } = ctx;
+
+  // Formatters & speed adapter reject empty strings / booleans / negative durations safely
+  assert.equal(AgyApp.toFiniteNumberOrNull(''), null);
+  assert.equal(AgyApp.toFiniteNumberOrNull('  '), null);
+  assert.equal(AgyApp.toFiniteNumberOrNull(false), null);
+  assert.equal(AgyApp.toFiniteNumberOrNull('12.5'), 12.5);
+  assert.equal(AgyApp.fmtDuration('12.5'), '12.5 s');
+  assert.equal(AgyApp.fmtDuration(''), '—');
+  assert.equal(AgyApp.fmtDuration(-5), '—');
+  assert.equal(AgyApp.fmtSpeed(''), '—');
+  assert.equal(AgyApp.fmtSpeedNum(''), '');
+
+  const badSpdAgg = AgyApp.adaptServerOverviewToAgg({
+    kpi: { total: 10, input: 10, cache_read: 0, output: 0, requests: 1 },
+    speed: { valid_samples: 0, total_requests: 1, weighted_speed: '', p50_speed: 'abc', p90_speed: false, avg_dur_s: '' },
+    prev_kpi: { weighted_speed: '' }
+  });
+  assert.equal(badSpdAgg.speedWeighted, null);
+  assert.equal(badSpdAgg.speedP50, null);
+  assert.equal(badSpdAgg.speedP90, null);
+  assert.equal(badSpdAgg.speedAvgDur, null);
+  assert.equal(badSpdAgg.prev.speedWeighted, null);
+
+  // URL ?start=&end= without preset=custom applies as custom; ?conv= triggers immediate renderDrawerContent
+  AgyApp.state.raw = { models: ['M0'] };
+  const bareDateParsed = AgyApp.parseUrlStateFromSearch('?start=2026-01-10&end=2026-01-01');
+  AgyApp.applyParsedUrlState(bareDateParsed);
+  assert.equal(AgyApp.state.preset, 'custom');
+  assert.equal(AgyApp.state.startDate, '2026-01-01');
+  assert.equal(AgyApp.state.endDate, '2026-01-10');
+
+  let drawerSkeletonCalls = 0;
+  AgyApp.renderDrawerContent = () => { drawerSkeletonCalls += 1; };
+  AgyApp.applyParsedUrlState(AgyApp.parseUrlStateFromSearch('?conv=conv-skeleton'));
+  assert.equal(drawerSkeletonCalls, 1, 'deep-link drawer must render loading skeleton immediately');
+
+  // Calendar year bounds clamped strictly within 1970..2100
+  AgyApp.state.cal.mode = 'days';
+  AgyApp.state.cal.viewYear = 1970;
+  AgyApp.state.cal.viewMonth = 0;
+  AgyApp.shiftCalendarView(-1);
+  assert.equal(AgyApp.state.cal.viewYear, 1970);
+  assert.equal(AgyApp.state.cal.viewMonth, 0);
+  AgyApp.state.cal.kbdDate = '1970-01-01';
+  AgyApp.moveCalendarKbdDate('start', -7);
+  assert.equal(AgyApp.state.cal.kbdDate, '1970-01-01');
+  AgyApp.state.cal.kbdDate = '2100-12-31';
+  AgyApp.moveCalendarKbdDate('end', 7);
+  assert.equal(AgyApp.state.cal.kbdDate, '2100-12-31');
+
+  // redrawChartsOnly skips renderToolsSection and passes resizeOnly: true; applyTheme redraws active tab only
+  let toolsCalls = 0;
+  let lastRenderChartsOpts = null;
+  let convCalls = 0, modelCalls = 0, toolCalls = 0;
+  AgyApp.renderToolsSection = () => { toolsCalls += 1; };
+  AgyApp.renderCharts = (_agg, opts) => { lastRenderChartsOpts = opts; };
+  AgyApp.renderSparklines = () => {};
+  AgyApp.renderSpeedCharts = () => {};
+  AgyApp.renderTableUI = () => { convCalls += 1; };
+  AgyApp.renderModelTableUI = () => { modelCalls += 1; };
+  AgyApp.renderToolTableUI = () => { toolCalls += 1; };
+  AgyApp.state.agg = { derived: {} };
+  AgyApp.state.drawer = null;
+  AgyApp.redrawChartsOnly();
+  assert.equal(toolsCalls, 0, 'redrawChartsOnly must skip renderToolsSection');
+  assert.equal(lastRenderChartsOpts && lastRenderChartsOpts.resizeOnly, true);
+
+  AgyApp.state.tableTab = 'model';
+  AgyApp.applyTheme('light', true);
+  AgyApp.applyTheme('dark', true);
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(modelCalls, 1, 'rapid applyTheme must coalesce rAF and redraw active tab once');
+  assert.equal(convCalls, 0);
+  assert.equal(toolCalls, 0);
+  assert.equal(toolsCalls, 1, 'applyTheme must still refresh tools colors');
+});
+
+test('Model filter family merging (Option A) & category grouping: list-only pills (no query), merged tiers & summaries', () => {
+  const ctx = createSandbox();
+  const { AgyApp } = ctx;
+  let recomputeCalls = 0;
+  AgyApp.scheduleRecompute = () => { recomputeCalls += 1; };
+
+  assert.equal(AgyApp.getModelCategoryKey('Gemini 4 Neon'), 'gemini');
+  assert.equal(AgyApp.getModelCategoryKey('Orchestrator (Argon)'), 'gemini');
+  assert.equal(AgyApp.getModelCategoryKey('Claude Opus 5.5'), 'claude');
+  assert.equal(AgyApp.getModelCategoryKey('GPT-OSS 120B'), 'other');
+
+  assert.equal(AgyApp.getModelFilterFamily('Gemini 4 Neon (XHigh)'), 'Gemini 4 Neon');
+  assert.equal(AgyApp.getModelFilterFamily('Gemini 4 Neon (Low)'), 'Gemini 4 Neon');
+  assert.equal(AgyApp.getModelFilterFamily('Gemini 4 Hydrogen Tiered (High)'), 'Gemini 4 Hydrogen');
+  assert.equal(AgyApp.getModelFilterFamily('Claude Opus 5.5 (High)'), 'Claude Opus 5.5');
+  assert.equal(AgyApp.getModelFilterFamily('Claude Sonnet 4.6 (Thinking)'), 'Claude Sonnet 4.6');
+  assert.equal(AgyApp.getModelFilterFamily('Orchestrator (Neon)'), 'Orchestrator (Neon)');
+
+  // 7 raw models -> 4 merged families (Gemini 4 Neon [0,1], Orchestrator (Neon) [2], Claude Opus 5.5 [3,4], GPT-OSS 120B [5,6])
+  const models = [
+    'Gemini 4 Neon (XHigh)',
+    'Gemini 4 Neon (High)',
+    'Orchestrator (Neon)',
+    'Claude Opus 5.5 (High)',
+    'Claude Opus 5.5 (Medium)',
+    'Claude Sonnet 5.5 (Low)',
+    'GPT-OSS 120B (Medium)'
+  ];
+  AgyApp.state.raw = { models, conversations: [], records: [] };
+  AgyApp.state.sortedModels = models.map((name, idx) => ({ idx, name, total: (7 - idx) * 1000 }));
+  AgyApp.selectAllModels();
+  assert.equal(AgyApp.state.selectedModels.size, 7, 'selectAllModels selects all raw model indices');
+  assert.equal(AgyApp.getModelFilterSummary(), '全部模型 (5)');
+
+  // Switching category pill ONLY filters dropdown list: zero recompute & selectedModels untouched
+  AgyApp.setModelCategoryFilter('gemini');
+  assert.equal(AgyApp.state.modelCategoryFilter, 'gemini');
+  assert.equal(recomputeCalls, 0, 'category pill switch must NOT trigger query/recompute');
+  assert.equal(AgyApp.state.selectedModels.size, 7);
+
+  AgyApp.setModelCategoryFilter('claude');
+  assert.equal(recomputeCalls, 0);
+  AgyApp.setModelCategoryFilter('all');
+  assert.equal(recomputeCalls, 0);
+
+  // Selecting only all tiers of one merged family shows the family name
+  AgyApp.state.selectedModels = new Set([0, 1]);
+  assert.equal(AgyApp.getModelFilterSummary(), 'Gemini 4 Neon');
+
+  // Selecting single raw tier (e.g. Donut chart solo) keeps exact raw name
+  AgyApp.toggleSoloModel(0);
+  assert.equal(AgyApp.getModelFilterSummary(), 'Gemini 4 Neon (XHigh)');
+
+  // Toggling Claude group selects all Claude raw tiers -> summary shows 'Claude (2)' (2 families)
+  AgyApp.state.selectedModels.clear();
+  AgyApp.toggleModelCategory('claude');
+  assert.deepEqual(Array.from(AgyApp.state.selectedModels).sort((a, b) => a - b), [3, 4, 5]);
+  assert.equal(AgyApp.getModelFilterSummary(), 'Claude (2)');
+
+  // Toggling Gemini group on top of Claude -> mixed selection shows '已选 4 / 5 个模型'
+  AgyApp.toggleModelCategory('gemini');
+  assert.deepEqual(Array.from(AgyApp.state.selectedModels).sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
+  assert.equal(AgyApp.getModelFilterSummary(), '已选 4 / 5 个模型');
+});

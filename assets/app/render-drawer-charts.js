@@ -2,6 +2,7 @@
 (function (global) {
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
+  var DRAWER_TRANSITION_MS = 240;
 
   function safeCssEscape(val) {
     if (typeof App.cssEscape === 'function') return App.cssEscape(val);
@@ -17,7 +18,7 @@
       : (Number(payload.validCount) || 0);
     var spdInfo = C.bar(dom.drawerSpeedChart, {
       labels: payload.labels, values: payload.speeds, bucketWeights: payload.durs,
-      color: sem.cache, format: App.fmtSpeedAxis, tooltipFormat: App.fmtSpeed,
+      color: sem.speed, format: App.fmtSpeedAxis, tooltipFormat: App.fmtSpeed,
       metricLabel: '输出速度', bucketMode: 'avg', allowZero: true, showZeroSamples: true,
       missingText: '— (无有效样本)',
       emptyText: payload.count ? '无有效速度样本' : '当前筛选范围内无请求记录',
@@ -28,6 +29,34 @@
     dom.drawerSpeedCount.textContent = spdCountText;
   }
 
+  function formatDrawerTtftAxis(val) {
+    if (typeof App.formatTtftAxis === 'function') return App.formatTtftAxis(val);
+    var n = Number(val);
+    if (!isFinite(n) || n <= 0) return '0';
+    return n < 1 ? Math.round(n * 1000) + 'ms' : (n >= 10 ? Math.round(n) + 's' : Number(n.toFixed(1)) + 's');
+  }
+
+  function renderDrawerTtftBar(C, dom, payload, sem, ttftW) {
+    if (!dom.drawerTtftChart || !dom.drawerTtftCount) return;
+    var fmtFull = App.fmtFull;
+    var ttfts = Array.isArray(payload.ttfts) ? payload.ttfts : [];
+    var validTtftCount = typeof App.countValidTtftSamples === 'function'
+      ? App.countValidTtftSamples(ttfts)
+      : (Number(payload.ttftValidCount) || 0);
+    var ttftInfo = C.bar(dom.drawerTtftChart, {
+      labels: payload.labels, values: ttfts,
+      color: sem.accent, format: formatDrawerTtftAxis,
+      tooltipFormat: typeof App.formatTtft === 'function' ? App.formatTtft : formatDrawerTtftAxis,
+      metricLabel: '首字延迟', bucketMode: 'avg', allowZero: false,
+      missingText: '— (无首字计时)',
+      emptyText: payload.count ? '暂无首字计时样本' : '当前筛选范围内无请求记录',
+      width: ttftW
+    });
+    var ttftCountText = '有效样本 ' + fmtFull(validTtftCount) + ' / ' + fmtFull(payload.count);
+    if (ttftInfo && ttftInfo.bucketed) ttftCountText += ' · 按每 ' + fmtFull(ttftInfo.bucketSize) + ' 步均值聚合';
+    dom.drawerTtftCount.textContent = ttftCountText;
+  }
+
   function renderDrawerCharts(payload) {
     if (!window.Charts || typeof window.Charts.bar !== 'function' || !payload) return;
     var dom = App.dom;
@@ -36,9 +65,10 @@
     var fmtFull = App.fmtFull;
     var readWidth = App.readWidth;
 
-    // 严格在任何 DOM 写之前批量读取两个抽屉图表容器宽度，杜绝强制同步回流
+    // 严格在任何 DOM 写之前批量读取抽屉图表容器宽度，杜绝强制同步回流
     var reqW = readWidth(dom.drawerRequestChart) || undefined;
     var spdW = readWidth(dom.drawerSpeedChart) || undefined;
+    var ttftW = dom.drawerTtftChart ? (readWidth(dom.drawerTtftChart) || undefined) : undefined;
 
     var reqInfo = C.bar(dom.drawerRequestChart, {
       labels: payload.labels, values: payload.values, color: sem.accent, format: C.fmt,
@@ -50,6 +80,7 @@
     dom.drawerChartCount.textContent = reqCountText;
 
     renderDrawerSpeedBar(C, dom, payload, sem, spdW);
+    renderDrawerTtftBar(C, dom, payload, sem, ttftW);
   }
 
   function syncTableActiveRow() {
@@ -144,7 +175,7 @@
     dom.drawerBackdrop.classList.remove('visible');
     setTimeout(function () {
       if (!state.drawer) dom.drawerBackdrop.hidden = true;
-    }, 240);
+    }, DRAWER_TRANSITION_MS);
     syncTableActiveRow();
     if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
 
@@ -173,27 +204,35 @@
   function bindDrawer() {
     var state = App.state;
     var dom = App.dom;
-    dom.drawerCloseBtn.addEventListener('click', closeDrawer);
-    dom.drawerBackdrop.addEventListener('click', closeDrawer);
-    dom.drawerCopyIdBtn.addEventListener('click', function () {
-      if (typeof App.copyText === 'function') App.copyText(dom.drawerConvId.textContent, dom.drawerCopyIdBtn);
-    });
-    dom.drawerBackBtn.addEventListener('click', handleDrawerBackClick);
-    dom.drawerSubList.addEventListener('click', function (e) {
-      var row = e.target.closest('[data-sub-id]');
-      if (!row) return;
-      var subId = row.getAttribute('data-sub-id');
-      if (!subId) return;
-      state.drawerLastSubId = subId;
-      if (typeof App.navigateDrawerToServer === 'function') App.navigateDrawerToServer(subId, false, 'back');
-    });
-    dom.drawerMetaGrid.addEventListener('click', function (e) {
-      var linkSrv = e.target.closest('[data-nav-conv-id]');
-      if (!linkSrv) return;
-      var navId = linkSrv.getAttribute('data-nav-conv-id');
-      var navRollup = linkSrv.getAttribute('data-nav-rollup') === '1';
-      if (navId && typeof App.navigateDrawerToServer === 'function') App.navigateDrawerToServer(navId, navRollup, 'back');
-    });
+    if (dom.detailDrawer && dom.detailDrawer.dataset && dom.detailDrawer.dataset.drawerBound === '1') return;
+    if (dom.detailDrawer && dom.detailDrawer.dataset) dom.detailDrawer.dataset.drawerBound = '1';
+    if (dom.drawerCloseBtn) dom.drawerCloseBtn.addEventListener('click', closeDrawer);
+    if (dom.drawerBackdrop) dom.drawerBackdrop.addEventListener('click', closeDrawer);
+    if (dom.drawerCopyIdBtn) {
+      dom.drawerCopyIdBtn.addEventListener('click', function () {
+        if (typeof App.copyText === 'function') App.copyText(dom.drawerConvId.textContent, dom.drawerCopyIdBtn);
+      });
+    }
+    if (dom.drawerBackBtn) dom.drawerBackBtn.addEventListener('click', handleDrawerBackClick);
+    if (dom.drawerSubList) {
+      dom.drawerSubList.addEventListener('click', function (e) {
+        var row = e.target.closest('[data-sub-id]');
+        if (!row) return;
+        var subId = row.getAttribute('data-sub-id');
+        if (!subId) return;
+        state.drawerLastSubId = subId;
+        if (typeof App.navigateDrawerToServer === 'function') App.navigateDrawerToServer(subId, false, 'back');
+      });
+    }
+    if (dom.drawerMetaGrid) {
+      dom.drawerMetaGrid.addEventListener('click', function (e) {
+        var linkSrv = e.target.closest('[data-nav-conv-id]');
+        if (!linkSrv) return;
+        var navId = linkSrv.getAttribute('data-nav-conv-id');
+        var navRollup = linkSrv.getAttribute('data-nav-rollup') === '1';
+        if (navId && typeof App.navigateDrawerToServer === 'function') App.navigateDrawerToServer(navId, navRollup, 'back');
+      });
+    }
   }
 
   App.renderDrawerCharts = renderDrawerCharts;

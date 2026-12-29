@@ -28,11 +28,13 @@ from collector.ingest.native_decode import (
 )
 from collector.ingest.native_incremental import (
     MIN_INCREMENTAL_DB_BYTES,
+    _fn_accepts_kwarg,
     build_db_inc_checkpoint,
     try_collect_native_db_incremental,
 )
 from collector.ingest.native_steps import _read_native_db_tables
 from collector.ingest.native_tools import _build_native_tool_calls
+from collector.ingest.native_ts_align import _precompute_nearest_valid_ts
 from collector.ingest.titles import is_true_subagent, resolve_main_title
 from collector.ingest.transcript_scan import _scan_transcript_checkpoints_and_user_status
 
@@ -50,6 +52,7 @@ def _make_fallback_ts_resolver(
     used_meta_box = [False]
     used_any_box = [False]
     db_mtime_box: list[int | None] = [None]
+    nearest_done_box: list[list[int | None] | None] = [None]
 
     def _resolve(ord_hint: int, *, step_idx: int | None = None, total_ords: int | None = None) -> int | None:
         used_any_box[0] = True
@@ -57,6 +60,8 @@ def _make_fallback_ts_resolver(
         if step_idx is not None and sorted_step_idxs:
             ts_val = _pick_nearest_step_ts_by_idx(step_idx, sorted_step_idxs, sorted_step_ts)
         if ts_val is None and step_idx is None:
+            if nearest_done_box[0] is None and tables.done_step_ts_list:
+                nearest_done_box[0] = _precompute_nearest_valid_ts(tables.done_step_ts_list, valid_upper)
             ts_val = _pick_nearest_step_ts(
                 ord_hint,
                 tables.done_step_ts_list,
@@ -65,6 +70,7 @@ def _make_fallback_ts_resolver(
                 max_valid_ts=valid_upper,
                 sorted_step_idxs=sorted_step_idxs,
                 sorted_step_ts=sorted_step_ts,
+                nearest_done_ts=nearest_done_box[0],
             )
         if ts_val is None:
             used_meta_box[0] = True
@@ -120,14 +126,16 @@ def _invoke_scan_ckpt(
     prev_tr_inc: dict[str, Any] | None,
     tr_inc_box: list[dict[str, Any] | None],
 ) -> tuple[list[tuple[int | None, RawRecord]], str | None, dict[int, int], int, bool]:
-    try:
+    if _fn_accepts_kwarg(scan_ckpt_fn, "prev_tr_inc"):
         return scan_ckpt_fn(
             transcript_path, need_first_user=need_first_user, max_valid_ts=valid_upper, clean_len_out=clean_len_box,
             prev_tr_inc=prev_tr_inc, prev_first_user=prev_extracted.first_user_content if prev_extracted is not None else None,
             prev_clean_len=prev_extracted.first_user_clean_len if prev_extracted is not None else 0, tr_inc_out=tr_inc_box,
         )
-    except TypeError:
-        return scan_ckpt_fn(transcript_path, need_first_user=need_first_user, max_valid_ts=valid_upper, clean_len_out=clean_len_box)
+    kwargs: dict[str, Any] = {"need_first_user": need_first_user, "max_valid_ts": valid_upper}
+    if _fn_accepts_kwarg(scan_ckpt_fn, "clean_len_out"):
+        kwargs["clean_len_out"] = clean_len_box
+    return scan_ckpt_fn(transcript_path, **kwargs)
 
 
 def _is_large_db_for_inc(db_path: Path) -> bool:
@@ -155,6 +163,7 @@ def _finalize_native_extraction(
     scan_ckpt_fn: Callable[..., Any],
     prev_extracted: ExtractedConversation | None,
     prev_inc_state: dict[str, Any] | None,
+    max_gen_ref_step: int = -1,
 ) -> NativeDbExtraction:
     clean_len_box: list[int] = []
     tr_inc_box: list[dict[str, Any] | None] = []
@@ -179,6 +188,7 @@ def _finalize_native_extraction(
         has_any_reported=(latest_ctx_limit > 0), latest_ctx_limit=latest_ctx_limit, model_ctx_limits=model_ctx_limits,
         tables=tables, db_comp_by_step=db_comp_by_step, raw_records=final_records, raw_tools=raw_tools,
         tr_inc=tr_inc_box[0] if (tr_inc_box and transcript_ok) else None,
+        max_gen_ref_step=max_gen_ref_step,
     )
     return NativeDbExtraction(
         True, final_records, tables.user_msgs, first_user, tables.step_model_by_idx, tables.default_model_enum,
@@ -229,11 +239,12 @@ def collect_native_db_raw(
             True, [], tables.user_msgs, None, tables.step_model_by_idx, tables.default_model_enum,
             used_meta_box[0], latest_ctx_limit, len(tables.db_compaction_steps), raw_tools, model_ctx_limits=model_ctx_limits,
         )
+    max_gen_ref_step = max((si for idxs, *_ in gen_turns for si in idxs), default=-1)
     return _finalize_native_extraction(
         db_path, transcript_path, tables, ordered_records, db_comp_by_step, raw_tools, latest_ctx_limit, model_ctx_limits,
         used_meta_ts=used_meta_box[0], used_any_fallback=used_any_box[0], meta_stats=meta_stats,
         need_first_user=need_first_user, valid_upper=valid_upper, scan_ckpt_fn=scan_ckpt_fn,
-        prev_extracted=prev_extracted, prev_inc_state=prev_inc_state,
+        prev_extracted=prev_extracted, prev_inc_state=prev_inc_state, max_gen_ref_step=max_gen_ref_step,
     )
 
 

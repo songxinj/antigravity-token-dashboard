@@ -3,17 +3,32 @@
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
   var state = App.state;
+  var MAX_MODEL_IDX = 100000;
+
+  function toNumOrNull(val) {
+    return typeof App.toFiniteNumberOrNull === 'function'
+      ? App.toFiniteNumberOrNull(val)
+      : ((val !== null && val !== undefined && typeof val !== 'boolean' && String(val).trim() !== '' && isFinite(Number(val))) ? Number(val) : null);
+  }
+
+  function isValidModelIdx(idx) {
+    return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < MAX_MODEL_IDX;
+  }
 
   function buildServerModelArrays(modelsSummary, prevKpi) {
     var modelsLen = state.raw && Array.isArray(state.raw.models) ? state.raw.models.length : 0;
     for (var mi = 0; mi < modelsSummary.length; mi++) {
-      var mIdx0 = Number(modelsSummary[mi].model_idx);
-      if (isFinite(mIdx0) && mIdx0 + 1 > modelsLen) modelsLen = mIdx0 + 1;
+      var item0 = modelsSummary[mi];
+      if (!item0 || typeof item0 !== 'object') continue;
+      var mIdx0 = toNumOrNull(item0.model_idx);
+      if (isValidModelIdx(mIdx0) && mIdx0 + 1 > modelsLen) modelsLen = mIdx0 + 1;
     }
     if (prevKpi && Array.isArray(prevKpi.by_model)) {
       for (var pmi = 0; pmi < prevKpi.by_model.length; pmi++) {
-        var pmIdx0 = Number(prevKpi.by_model[pmi][0]);
-        if (isFinite(pmIdx0) && pmIdx0 + 1 > modelsLen) modelsLen = pmIdx0 + 1;
+        var tup0 = prevKpi.by_model[pmi];
+        if (!Array.isArray(tup0) || tup0.length < 1) continue;
+        var pmIdx0 = toNumOrNull(tup0[0]);
+        if (isValidModelIdx(pmIdx0) && pmIdx0 + 1 > modelsLen) modelsLen = pmIdx0 + 1;
       }
     }
 
@@ -24,8 +39,9 @@
     var modelOutput = new Float64Array(modelsLen);
     for (var m = 0; m < modelsSummary.length; m++) {
       var ms = modelsSummary[m];
-      var idx = Number(ms.model_idx);
-      if (!isFinite(idx) || idx < 0 || idx >= modelsLen) continue;
+      if (!ms || typeof ms !== 'object') continue;
+      var idx = toNumOrNull(ms.model_idx);
+      if (!isValidModelIdx(idx) || idx >= modelsLen) continue;
       modelTotals[idx] = Number(ms.total) || 0;
       modelReqs[idx] = Number(ms.requests) || 0;
       modelInput[idx] = Number(ms.input) || 0;
@@ -58,14 +74,14 @@
       for (var bm = 0; bm < prevKpi.by_model.length; bm++) {
         var tup = prevKpi.by_model[bm];
         if (!Array.isArray(tup) || tup.length < 4) continue;
-        var bIdx = Number(tup[0]);
-        if (!isFinite(bIdx) || bIdx < 0 || bIdx >= modelsLen) continue;
+        var bIdx = toNumOrNull(tup[0]);
+        if (!isValidModelIdx(bIdx) || bIdx >= modelsLen) continue;
         prevModelInput[bIdx] = Number(tup[1]) || 0;
         prevModelCache[bIdx] = Number(tup[2]) || 0;
         prevModelOutput[bIdx] = Number(tup[3]) || 0;
       }
     }
-    var rawSpd = prevKpi.weighted_speed;
+    var rawSpd = toNumOrNull(prevKpi.weighted_speed);
     return {
       label: String(prevKpi.label || ''),
       rangeText: String(prevKpi.period_desc || prevKpi.rangeText || ''),
@@ -77,7 +93,9 @@
       mainConvs: Number(prevKpi.main_convs) || 0,
       cacheRate: pNonOut > 0 ? pCch / pNonOut : 0,
       avgPerReq: pReq > 0 ? pTot / pReq : 0,
-      speedWeighted: (rawSpd !== null && rawSpd !== undefined && isFinite(Number(rawSpd))) ? Number(rawSpd) : null,
+      speedWeighted: rawSpd,
+      ttftSamples: Number(prevKpi.ttft_samples) || 0,
+      ttftP50: toNumOrNull(prevKpi.ttft_p50_s),
       modelInput: prevModelInput,
       modelCache: prevModelCache,
       modelOutput: prevModelOutput
@@ -157,7 +175,9 @@
       req: Array.isArray(sp.requests) ? sp.requests : [],
       conv: Array.isArray(sp.convs) ? sp.convs : [],
       rate: spRate,
-      avg: Array.isArray(sp.avg_per_req) ? sp.avg_per_req : []
+      avg: Array.isArray(sp.avg_per_req) ? sp.avg_per_req : [],
+      speed: Array.isArray(sp.speed) ? sp.speed : null,
+      ttft: Array.isArray(sp.ttft) ? sp.ttft : null
     };
   }
 
@@ -165,6 +185,7 @@
     var wsItems = [];
     for (var wi = 0; wi < wsList.length; wi++) {
       var w = wsList[wi];
+      if (!w || typeof w !== 'object') continue;
       var wVal = Number(w.total) || 0;
       if (!(wVal > 0)) continue;
       var wReq = Number(w.requests) || 0;
@@ -180,67 +201,66 @@
     return wsItems;
   }
 
+  function buildPercentileTrendMeta(rawTrend, trMode, trStepMin, baseTitle, defaultSub) {
+    var mode = (rawTrend && rawTrend.mode) ? String(rawTrend.mode) : trMode;
+    var labels = (rawTrend && Array.isArray(rawTrend.labels)) ? rawTrend.labels : [];
+    var tip = (rawTrend && Array.isArray(rawTrend.tooltip_labels) && rawTrend.tooltip_labels.length === labels.length)
+      ? rawTrend.tooltip_labels
+      : null;
+    var suffix = mode === 'rolling24h' ? '（近 24 小时）'
+      : (mode === 'today' && trStepMin < 60) ? ('（按 ' + trStepMin + ' 分钟）')
+      : (mode === 'today' || mode === 'pastDay' || mode === 'hourly') ? '（按小时）'
+      : mode === 'weekly' ? '（按周）' : '';
+    return {
+      title: baseTitle + suffix,
+      sub: (rawTrend && rawTrend.subtitle) ? String(rawTrend.subtitle) : defaultSub,
+      labels: labels,
+      tooltipLabels: tip,
+      p50: (rawTrend && Array.isArray(rawTrend.p50)) ? rawTrend.p50 : [],
+      p90: (rawTrend && Array.isArray(rawTrend.p90)) ? rawTrend.p90 : []
+    };
+  }
+
   function buildServerSpeedAndWorkspaces(ov, trMode, trStepMin, reqCount, totalTokens) {
     var spd = (ov && ov.speed) || {};
-    var spdTrend = spd.trend || {};
-    var spdTrendMode = String(spdTrend.mode || trMode);
-    var spdTrendLabels = Array.isArray(spdTrend.labels) ? spdTrend.labels : [];
-    var spdTrendTip = Array.isArray(spdTrend.tooltip_labels) && spdTrend.tooltip_labels.length === spdTrendLabels.length
-      ? spdTrend.tooltip_labels
-      : null;
-    var spdTrendTitle = spdTrendMode === 'rolling24h' ? '输出速度趋势（近 24 小时）'
-      : (spdTrendMode === 'today' && trStepMin < 60) ? ('输出速度趋势（按 ' + trStepMin + ' 分钟）')
-      : (spdTrendMode === 'today' || spdTrendMode === 'pastDay' || spdTrendMode === 'hourly') ? '输出速度趋势（按小时）'
-      : spdTrendMode === 'weekly' ? '输出速度趋势（按周）'
-      : '输出速度趋势';
-
     var spdSamples = Number(spd.valid_samples) || 0;
     var spdTotalReq = Number(spd.total_requests) || reqCount;
     var spdOutSum = Number(spd.valid_output) || 0;
     var spdDurSum = Number(spd.total_dur_s) || 0;
+    var weightedVal = toNumOrNull(spd.weighted_speed);
+    var avgDurVal = toNumOrNull(spd.avg_dur_s);
+    var ttftSamples = Number(spd.ttft_samples) || 0;
+    var ttftValidSum = Number(spd.ttft_valid_sum_s) || 0;
+    var ttftAvgVal = toNumOrNull(spd.ttft_avg_s);
+    var rawTtftTrend = (spd.ttft_trend && typeof spd.ttft_trend === 'object') ? spd.ttft_trend : null;
+
     return {
       samples: spdSamples, outSum: spdOutSum, durSum: spdDurSum,
-      weighted: spd.weighted_speed !== null && spd.weighted_speed !== undefined ? Number(spd.weighted_speed) : (spdDurSum > 0 ? spdOutSum / spdDurSum : null),
-      p50: spd.p50_speed !== null && spd.p50_speed !== undefined ? Number(spd.p50_speed) : null,
-      p90: spd.p90_speed !== null && spd.p90_speed !== undefined ? Number(spd.p90_speed) : null,
-      avgDur: spd.avg_dur_s !== null && spd.avg_dur_s !== undefined ? Number(spd.avg_dur_s) : (spdSamples > 0 ? spdDurSum / spdSamples : null),
+      weighted: weightedVal !== null ? weightedVal : (spdDurSum > 0 ? spdOutSum / spdDurSum : null),
+      p50: toNumOrNull(spd.p50_speed),
+      p90: toNumOrNull(spd.p90_speed),
+      avgDur: avgDurVal !== null ? avgDurVal : (spdSamples > 0 ? spdDurSum / spdSamples : null),
+      ttftSamples: ttftSamples,
+      ttftP50: toNumOrNull(spd.ttft_p50_s),
+      ttftP90: toNumOrNull(spd.ttft_p90_s),
+      ttftAvg: ttftAvgVal !== null ? ttftAvgVal : (ttftSamples > 0 && ttftValidSum > 0 ? ttftValidSum / ttftSamples : null),
+      ttftValidSum: ttftValidSum,
+      ttftCoverage: spdTotalReq > 0 ? (ttftSamples / spdTotalReq) * 100 : 0,
+      ttftBins: Array.isArray(spd.ttft_bins) && spd.ttft_bins.length === 6 ? spd.ttft_bins : [0, 0, 0, 0, 0, 0],
+      ttftTrend: rawTtftTrend ? buildPercentileTrendMeta(rawTtftTrend, trMode, trStepMin, '首 Token 延迟趋势', '中位数与 P90 首 Token 延迟（越低越快）') : null,
       coverage: spdTotalReq > 0 ? (spdSamples / spdTotalReq) * 100 : 0,
       bins: Array.isArray(spd.histogram) && spd.histogram.length === 9 ? spd.histogram : [0, 0, 0, 0, 0, 0, 0, 0, 0],
-      speedTrend: {
-        title: spdTrendTitle, sub: spdTrend.subtitle ? String(spdTrend.subtitle) : 'P50 与 P90 输出速度（tok/s）',
-        labels: spdTrendLabels, tooltipLabels: spdTrendTip,
-        p50: Array.isArray(spdTrend.p50) ? spdTrend.p50 : [],
-        p90: Array.isArray(spdTrend.p90) ? spdTrend.p90 : []
-      },
+      speedTrend: buildPercentileTrendMeta(spd.trend || {}, trMode, trStepMin, '输出速度趋势', '中位数与 P90 输出速度（tok/s）'),
       wsItems: buildServerWorkspaceItems((ov && Array.isArray(ov.workspaces)) ? ov.workspaces : [], totalTokens)
     };
   }
 
-  function buildServerHeatmapMeta(ovHm, isIntradayMode, trMode, reqCount, activeBuckets) {
-    var rawHeat = ovHm && Array.isArray(ovHm.matrix) && ovHm.matrix.length === 7
-      ? ovHm.matrix
-      : Array.from({ length: 7 }, function () { return new Array(24).fill(0); });
-    var rawHeatReqs = ovHm && Array.isArray(ovHm.req_matrix) && ovHm.req_matrix.length === 7
-      ? ovHm.req_matrix
-      : Array.from({ length: 7 }, function () { return new Array(24).fill(0); });
-    var hmScope = (ovHm && typeof ovHm.scope === 'string' && ovHm.scope) ? ovHm.scope : (state.heatmapScope || 'follow');
-    var hmIsSingleDay = ovHm && ovHm.is_single_day !== undefined
-      ? Boolean(ovHm.is_single_day)
-      : (hmScope === 'follow' && isIntradayMode && trMode !== 'rolling24h');
-    return {
-      rawHeat: rawHeat,
-      heatmapObj: {
-        scope: hmScope,
-        matrix: rawHeat,
-        reqMatrix: rawHeatReqs,
-        activeDays: ovHm && typeof ovHm.active_days === 'number' ? ovHm.active_days : (isIntradayMode ? (reqCount > 0 ? 1 : 0) : activeBuckets),
-        minDay: ovHm && ovHm.min_day ? String(ovHm.min_day) : '',
-        maxDay: ovHm && ovHm.max_day ? String(ovHm.max_day) : '',
-        isSingleDay: hmIsSingleDay,
-        singleDayDate: ovHm && ovHm.single_day_date ? String(ovHm.single_day_date) : (hmIsSingleDay ? (state.startDate || '') : '')
-      },
-      insights: App.adaptServerHeatmapInsights(ovHm)
-    };
+  function resolveServerActiveHours(kpi, ov, isIntraday, activeBuckets, rawHeat) {
+    var raw = (kpi.active_hours !== undefined && kpi.active_hours !== null)
+      ? Number(kpi.active_hours)
+      : ((ov && ov.active_hours !== undefined && ov.active_hours !== null) ? Number(ov.active_hours) : NaN);
+    if (isFinite(raw) && raw >= 0) return Math.round(raw);
+    return isIntraday ? activeBuckets : App.countActiveHoursFromMatrix(rawHeat);
   }
 
   function adaptServerOverviewToAgg(ov) {
@@ -252,24 +272,15 @@
     var reqCount = Number(kpi.requests) || 0;
     var nonOut = totalInput + totalCache;
     var activeBuckets = Number(kpi.active_buckets) || 0;
-
     var modelsSummary = (ov && Array.isArray(ov.models_summary)) ? ov.models_summary : [];
     var prevKpi = (ov && ov.prev_kpi) || null;
     var mArr = buildServerModelArrays(modelsSummary, prevKpi);
     var trBuilt = buildServerTrendAndIntraday((ov && ov.trend) || {}, activeBuckets);
     var swBuilt = buildServerSpeedAndWorkspaces(ov, trBuilt.mode, trBuilt.stepMin, reqCount, totalTokens);
-    var hmBuilt = buildServerHeatmapMeta((ov && ov.heatmap) || null, trBuilt.isIntraday, trBuilt.mode, reqCount, activeBuckets);
-
-    var rawActiveHours = (kpi.active_hours !== undefined && kpi.active_hours !== null)
-      ? Number(kpi.active_hours)
-      : ((ov && ov.active_hours !== undefined && ov.active_hours !== null) ? Number(ov.active_hours) : NaN);
-    var activeHours = (isFinite(rawActiveHours) && rawActiveHours >= 0)
-      ? Math.round(rawActiveHours)
-      : (trBuilt.isIntraday ? activeBuckets : App.countActiveHoursFromMatrix(hmBuilt.rawHeat));
-
+    var hmBuilt = App.buildServerHeatmapMeta((ov && ov.heatmap) || null, trBuilt.isIntraday, trBuilt.mode, reqCount, activeBuckets);
     var derived = {
       spark: buildServerSparklines((ov && ov.sparklines) || {}),
-      trend: trBuilt.derived, speedTrend: swBuilt.speedTrend, wsItems: swBuilt.wsItems
+      trend: trBuilt.derived, speedTrend: swBuilt.speedTrend, ttftTrend: swBuilt.ttftTrend, wsItems: swBuilt.wsItems
     };
     if (hmBuilt.insights) derived.heatInsights = hmBuilt.insights;
 
@@ -277,9 +288,9 @@
       isServerAgg: true, totalInput: totalInput, totalCache: totalCache, totalOutput: totalOutput,
       totalTokens: totalTokens, reqCount: reqCount,
       rootConvCount: Number(kpi.main_convs) || 0, includedSubCount: Number(kpi.merged_subagents) || 0,
-      activeDays: trBuilt.isIntraday ? (reqCount > 0 ? 1 : 0) : activeBuckets, activeHours: activeHours,
-      isRolling24h: trBuilt.mode === 'rolling24h',
-      isSingleDay: trBuilt.isIntraday && trBuilt.mode !== 'rolling24h',
+      activeDays: trBuilt.isIntraday ? (reqCount > 0 ? 1 : 0) : activeBuckets,
+      activeHours: resolveServerActiveHours(kpi, ov, trBuilt.isIntraday, activeBuckets, hmBuilt.rawHeat),
+      isRolling24h: trBuilt.mode === 'rolling24h', isSingleDay: trBuilt.isIntraday && trBuilt.mode !== 'rolling24h',
       singleDayDate: state.startDate || '', intraday: trBuilt.intraday,
       cacheRate: nonOut > 0 ? totalCache / nonOut : 0, avgPerReq: reqCount > 0 ? totalTokens / reqCount : 0,
       modelTotals: mArr.totals, modelReqs: mArr.reqs, modelInput: mArr.input, modelCache: mArr.cache, modelOutput: mArr.output,
@@ -288,6 +299,9 @@
       speedSampleCount: swBuilt.samples, speedValidOutSum: swBuilt.outSum, speedValidDurSum: swBuilt.durSum,
       speedWeighted: swBuilt.weighted, speedP50: swBuilt.p50, speedP90: swBuilt.p90,
       speedAvgDur: swBuilt.avgDur, speedCoverage: swBuilt.coverage, speedBins: swBuilt.bins,
+      ttftSamples: swBuilt.ttftSamples, ttftP50: swBuilt.ttftP50, ttftP90: swBuilt.ttftP90,
+      ttftAvg: swBuilt.ttftAvg, ttftValidSum: swBuilt.ttftValidSum, ttftCoverage: swBuilt.ttftCoverage,
+      ttftBins: swBuilt.ttftBins, ttftTrend: swBuilt.ttftTrend,
       tools: typeof App.normalizeServerToolsSummary === 'function' ? App.normalizeServerToolsSummary(ov && ov.tools) : null,
       derived: derived
     };

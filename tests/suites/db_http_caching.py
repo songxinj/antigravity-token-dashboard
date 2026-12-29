@@ -91,21 +91,38 @@ class SqliteHttpCachingTests(SqliteHttpApiBase):
         day_s = utc_ts(2026, 11, 27, 0, 0, 0, -480)
         day_e = utc_ts(2026, 11, 28, 0, 0, 0, -480)
         t_bucket = (self.now_ts // 60) * 60
-        st_t1, ht1, _ = self._req(
-            "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480&now_ts={t_bucket + 5}"
-        )
+        # Implicit now_ts (real browser queries without explicit now_ts param) quantizes to 60s buckets & hits LRU.
+        with mock.patch("collector.queries.params.time.time", return_value=t_bucket + 5):
+            st_t1, ht1, _ = self._req(
+                "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480"
+            )
         self.assertEqual(st_t1, 200)
-        with mock.patch.object(server._COLLECT_MODULE, "query_overview", side_effect=AssertionError("must hit 60s bucket")):
+        with (
+            mock.patch("collector.queries.params.time.time", return_value=t_bucket + 55),
+            mock.patch.object(server._COLLECT_MODULE, "query_overview", side_effect=AssertionError("must hit 60s bucket")),
+        ):
             st_t2, ht2, _ = self._req(
-                "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480&now_ts={t_bucket + 55}"
+                "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480"
             )
         self.assertEqual(st_t2, 200)
         self.assertEqual(ht1.get("etag"), ht2.get("etag"))
-        st_t3, ht3, _ = self._req(
-            "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480&now_ts={t_bucket + 65}"
-        )
+        with mock.patch("collector.queries.params.time.time", return_value=t_bucket + 65):
+            st_t3, ht3, _ = self._req(
+                "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480"
+            )
         self.assertEqual(st_t3, 200)
         self.assertNotEqual(ht1.get("etag"), ht3.get("etag"))
+
+        # Explicit now_ts within the same 60s bucket MUST NOT collide on stale cache keys (P1-13).
+        st_ex1, hex1, _ = self._req(
+            "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480&now_ts={t_bucket + 5}"
+        )
+        st_ex2, hex2, _ = self._req(
+            "GET", f"/api/overview?preset=today&start={day_s}&end={day_e}&tz_offset=-480&now_ts={t_bucket + 55}"
+        )
+        self.assertEqual(st_ex1, 200)
+        self.assertEqual(st_ex2, 200)
+        self.assertNotEqual(hex1.get("etag"), hex2.get("etag"))
 
         _, hd1, _ = self._req("GET", f"/api/overview?preset=today&preset=7d&tz_offset=-480&now_ts={t_bucket}")
         _, hd2, _ = self._req("GET", f"/api/overview?preset=7d&preset=today&tz_offset=-480&now_ts={t_bucket}")
@@ -113,7 +130,7 @@ class SqliteHttpCachingTests(SqliteHttpApiBase):
 
         size_before = server.API_RESPONSE_CACHE.stats()["size"]
         st_csv, _, _ = self._req("GET", "/api/export/conversations.csv?preset=all&tz_offset=-480")
-        self.assertEqual(st_csv, 200)
+        self.assertEqual(st_csv, 404)
         self.assertEqual(server.API_RESPONSE_CACHE.stats()["size"], size_before)
 
         server.API_RESPONSE_CACHE.clear()
@@ -270,3 +287,19 @@ class SqliteHttpCachingTests(SqliteHttpApiBase):
             get_module_and_sig=lambda: (server._COLLECT_MODULE, None),
         )
         self.assertEqual(bool_elapsed, 17)
+
+    def test_probe_locked_sqlite_uses_sqlite_file_uri_and_surfaces_transient_lock(self) -> None:
+        import sqlite3
+        from collector.core import sqlite_io
+        from server_core import cache as scache
+
+        resolved = self.db_path.resolve()
+        fake_uri = "file:////server/share/dashboard.sqlite"
+        with (
+            mock.patch.object(sqlite_io, "_sqlite_file_uri", return_value=fake_uri) as m_uri,
+            mock.patch.object(sqlite3, "connect", side_effect=sqlite3.OperationalError("database is locked")) as m_conn,
+        ):
+            with self.assertRaises(scache.TransientFileLockError):
+                scache._probe_locked_sqlite(resolved)
+        m_uri.assert_called_once_with(resolved)
+        m_conn.assert_called_once_with(f"{fake_uri}?mode=ro", uri=True, timeout=0.1)

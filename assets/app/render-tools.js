@@ -1,4 +1,4 @@
-/* Antigravity Token Dashboard - Tool Summary Table, Drawer Tools & CSV Export */
+/* Antigravity Token Dashboard - Tool Summary Table & Drawer Tools */
 (function (global) {
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
@@ -110,7 +110,10 @@
     var rows = state.filteredToolRows || [];
     if (!rows.length) {
       dom.toolTableBody.innerHTML = '';
-      if (dom.toolTableEmptyMsg) dom.toolTableEmptyMsg.hidden = false;
+      if (dom.toolTableEmptyMsg) {
+        dom.toolTableEmptyMsg.hidden = false;
+        if (typeof App.syncTableEmptyState === 'function') App.syncTableEmptyState('tool', dom.toolTableEmptyMsg, state.toolTableSearch);
+      }
       if (dom.toolTableFootInfo) dom.toolTableFootInfo.textContent = '共 0 种活跃工具';
       return;
     }
@@ -209,37 +212,9 @@
     dom.drawerToolBreakdown.innerHTML = html;
   }
 
-  function exportToolSummaryCsv() {
-    var rows = App.state.filteredToolRows;
-    if (!rows || !rows.length) {
-      App.showToast('当前没有可导出的工具记录', true);
-      return;
-    }
-    var csvCell = App.csvCell;
-    var header = [
-      '工具名称', '功能分类', '调用次数', '调用占比', '成功次数', '失败次数', '取消次数', '成功率',
-      '累计耗时 (s)', '耗时占比', '平均耗时 (s)', 'Token 用量', 'Token占比', '输入Token', '缓存读取Token', '输出Token'
-    ];
-    var lines = [header.map(csvCell).join(',')];
-    for (var i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      lines.push([
-        r.name, r.categoryLabel, r.calls, r.callShare.toFixed(1) + '%',
-        r.okCalls, r.errorCalls, r.cancelledCalls,
-        r.successRate !== null ? r.successRate.toFixed(1) + '%' : '—',
-        r.totalDurSec.toFixed(2), r.durShare.toFixed(1) + '%',
-        r.avgDurSec !== null ? r.avgDurSec.toFixed(2) : '—',
-        r.totalTokens, r.tokenShare.toFixed(1) + '%',
-        r.input, r.cacheRead, r.output
-      ].map(csvCell).join(','));
-    }
-    App.downloadCsvLines(lines, 'antigravity-tools', '已导出 ' + App.fmtFull(rows.length) + ' 种工具汇总');
-  }
-
   App.fmtToolDuration = fmtToolDuration;
   App.toolSuccessRateClass = successRateClass;
   App.applyToolTableFilterSortAndRender = applyToolTableFilterSortAndRender;
   App.renderToolTableUI = renderToolTableUI;
   App.renderDrawerToolsSection = renderDrawerToolsSection;
-  App.exportToolSummaryCsv = exportToolSummaryCsv;
 })(typeof window !== 'undefined' ? window : globalThis);

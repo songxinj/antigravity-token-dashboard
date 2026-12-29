@@ -31,6 +31,7 @@ def _is_forbidden_ip_obj(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
             if _is_forbidden_ip_obj(server_ip) or _is_forbidden_ip_obj(client_ip):
                 return True
     # `not ip.is_global` catches CGNAT (100.64.0.0/10), 0.0.0.0/8, benchmarking, docs, etc.
+    # Explicit `is_site_local` also blocks deprecated IPv6 site-local `fec0::/10` (global=True in Py3.11).
     return (
         not ip.is_global
         or ip.is_loopback
@@ -39,6 +40,7 @@ def _is_forbidden_ip_obj(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
+        or bool(getattr(ip, "is_site_local", False))
     )
 
 
@@ -98,6 +100,20 @@ def _has_unsafe_url_chars(raw_url: str) -> bool:
     return any(ord(ch) <= _CONTROL_CHARS_MAX_ORD or ord(ch) == 0x7F for ch in raw_url)
 
 
+def _normalize_hostname(raw_host: str) -> str:
+    """Normalize hostname via IDNA/ASCII so fullwidth dots and Unicode labels cannot bypass guards."""
+    cleaned = raw_host.strip()
+    if not cleaned:
+        return ""
+    if ":" in cleaned:
+        return cleaned.lower().rstrip(".")
+    try:
+        ascii_host = cleaned.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError(f"无效的主机名: {raw_host}") from exc
+    return ascii_host.strip().lower().rstrip(".")
+
+
 def validate_public_https_url(
     url: str,
     *,
@@ -121,7 +137,7 @@ def validate_public_https_url(
         raise ValueError(f"无效的 HTTPS 端口: {url}")
     port = 443 if raw_port is None else raw_port
 
-    host = parsed.hostname.strip().lower().rstrip(".")
+    host = _normalize_hostname(parsed.hostname)
     if not host or host == "localhost" or host.endswith(_FORBIDDEN_HOST_SUFFIXES):
         raise ValueError(f"禁止访问本地或内网主机: {host}")
 

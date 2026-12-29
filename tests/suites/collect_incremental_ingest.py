@@ -268,6 +268,53 @@ class SinglePassAndIncrementalExtractTests(unittest.TestCase):
                 ext5 = isources._extract_single_conversation("big", [(db_path, 5, 5, 0, 0)], tr_path, need_first_user=True, fallback_meta_ts=0, prev_extracted=ext4, prev_inc_state=ext4.inc_state)
                 self.assertEqual([r.inp for r in ext5.raw_records if r.kind == collect.KIND_COMPACTION], [77777])
 
+    def test_native_db_row_incremental_falls_back_on_timestampless_delta_tool_call(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ts0 = 1795002000
+            db_path = Path(tmp) / "no_step_ts.db"
+            tr_path = Path(tmp) / "transcript.jsonl"
+            tr_path.write_text('{"type":"USER_INPUT","content":"无步骤时间测试"}\n', encoding="utf-8")
+            # Steps have NO timestamps, while gen_metadata has direct embedded ts -> qualifies for db_inc with empty tail_step_ts.
+            create_conv_db(
+                db_path,
+                steps=[
+                    (0, 14, 3, None),
+                    (1, 15, 3, enc_field_varint(11, 1535)),
+                ],
+                gen_blobs=[build_gen_blob(emb_ts=ts0 + 1, step_indices=[1], inp=1000, out=100, ctx_limit=512_000)],
+            )
+            with (
+                mock.patch.object(ninc, "MIN_INCREMENTAL_DB_BYTES", 1),
+                mock.patch.object(ninc, "MIN_INCREMENTAL_STEPS", 2),
+                mock.patch("collector.ingest.native_collect.MIN_INCREMENTAL_DB_BYTES", 1),
+            ):
+                ext1 = isources._extract_single_conversation(
+                    "no_step_ts", [(db_path, 1, 1, 0, 0)], tr_path, need_first_user=True, fallback_meta_ts=ts0
+                )
+                assert ext1.inc_state is not None and "db_inc" in ext1.inc_state
+                self.assertEqual(ext1.inc_state["db_inc"]["tail_step_ts"], [])
+
+                # Append a tool call step that lacks its own timestamp; incremental path must return None to trigger full read.
+                with closing(sqlite3.connect(db_path)) as conn, conn:
+                    conn.execute(
+                        "INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, ?, ?)",
+                        (2, 20, 3, enc_field_bytes(4, enc_field_bytes(2, b"read_file"))),
+                    )
+                inc_res = ninc.try_collect_native_db_incremental(
+                    db_path, tr_path, prev_extracted=ext1, prev_inc_state=ext1.inc_state,
+                    need_first_user=True, valid_upper=ts0 + 3600,
+                    scan_ckpt_fn=itscan._scan_transcript_checkpoints_and_user_status,
+                )
+                self.assertIsNone(inc_res)
+
+                # Full extraction fallback preserves the tool call using fallback_meta_ts instead of silently dropping it.
+                ext2 = isources._extract_single_conversation(
+                    "no_step_ts", [(db_path, 2, 2, 0, 0)], tr_path, need_first_user=True, fallback_meta_ts=ts0,
+                    prev_extracted=ext1, prev_inc_state=ext1.inc_state,
+                )
+                self.assertEqual([t.tool for t in ext2.raw_tools], ["read_file"])
+                self.assertEqual(ext2.raw_tools[0].ts, ts0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 
 from collector.core.records import ExtractedConversation
 from collector.discovery import (
@@ -58,6 +59,8 @@ def _extract_single_conversation(
     need_first_user: bool,
     fallback_meta_ts: int,
     max_valid_ts: int | None = None,
+    prev_extracted: Any = None,
+    prev_inc_state: dict[str, Any] | None = None,
 ) -> ExtractedConversation:
     return _impl_extract_single(
         conv_id,
@@ -67,6 +70,8 @@ def _extract_single_conversation(
         fallback_meta_ts=fallback_meta_ts,
         max_valid_ts=max_valid_ts,
         collect_native_fn=collect_native_db_raw,
+        prev_extracted=prev_extracted,
+        prev_inc_state=prev_inc_state,
     )
 
 

@@ -6,18 +6,47 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from collector.core.sqlite_file_ops import _is_transient_win_lock_error
+
 _MAX_TEMP_WAL_STAGE_BYTES = 256 * 1024 * 1024
+_RMTREE_RETRY_ATTEMPTS = 4
+_RMTREE_BASE_DELAY_SEC = 0.02
+
+
+def _rmtree_with_retry(
+    tdir: str,
+    *,
+    rmtree_fn: Callable[..., Any] = shutil.rmtree,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """Best-effort temp dir removal retrying short Windows handle/AV sharing locks."""
+    delay = _RMTREE_BASE_DELAY_SEC
+    for attempt in range(_RMTREE_RETRY_ATTEMPTS):
+        try:
+            rmtree_fn(tdir)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if not _is_transient_win_lock_error(exc) or attempt >= _RMTREE_RETRY_ATTEMPTS - 1:
+                rmtree_fn(tdir, ignore_errors=True)
+                return
+            sleep_fn(delay)
+            delay *= 2
 
 
 class _TempWalRoConnection(sqlite3.Connection):
     """Read-only SQLite connection cleaning up its ephemeral staged WAL directory on close."""
 
-    # Bind rmtree on the class so __del__/close still cleans up during interpreter shutdown when globals clear.
+    # Bind helpers on the class so __del__/close still cleans up during interpreter shutdown.
     _rmtree = staticmethod(shutil.rmtree)
+    _sleep = staticmethod(time.sleep)
+    _rmtree_retry = staticmethod(_rmtree_with_retry)
     _temp_wal_dir: str | None = None
 
     def close(self) -> None:
@@ -27,7 +56,7 @@ class _TempWalRoConnection(sqlite3.Connection):
             super().close()
         finally:
             if tdir:
-                self._rmtree(tdir, ignore_errors=True)
+                self._rmtree_retry(tdir, rmtree_fn=self._rmtree, sleep_fn=self._sleep)
 
     def __del__(self) -> None:
         try:
@@ -93,7 +122,7 @@ def _cleanup_staged_wal(conn: sqlite3.Connection | None, tdir: str) -> None:
     if conn is not None:
         close_sqlite_quietly(conn)
     if tdir and os.path.exists(tdir):
-        _TempWalRoConnection._rmtree(tdir, ignore_errors=True)
+        _rmtree_with_retry(tdir, rmtree_fn=_TempWalRoConnection._rmtree, sleep_fn=_TempWalRoConnection._sleep)
 
 
 def _open_staged_connection(

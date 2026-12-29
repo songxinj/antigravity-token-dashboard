@@ -31,6 +31,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.heatmap-layout[hidden] { display: none; }
+
 .heatmap-legend {
   display: inline-flex;
   align-items: center;
@@ -153,7 +155,8 @@
   transition: background-color 0.14s ease;
 }
 
-.heat-band:hover { background: var(--row-hover); }
+.heat-band:hover,
+.heat-band:focus-visible { background: var(--row-hover); }
 
 .heat-band-lbl {
   color: var(--text-2);

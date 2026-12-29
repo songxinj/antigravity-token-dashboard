@@ -30,6 +30,8 @@
     dom.drawerSpeedChart.innerHTML = '';
     dom.drawerChartCount.textContent = '';
     dom.drawerSpeedCount.textContent = '';
+    if (dom.drawerTtftChart) dom.drawerTtftChart.innerHTML = '';
+    if (dom.drawerTtftCount) dom.drawerTtftCount.textContent = '';
     state.drawerItems = null;
     state.drawerTools = null;
     state.drawerHasSubs = false;
@@ -136,24 +138,107 @@
     dom.drawerCopyIdBtn.textContent = '复制 ID';
   }
 
-  function buildDrawerStatsBoxesHtml(st) {
+  var DRAWER_ICONS = {
+    token: '<svg class="drawer-kpi-icon is-accent" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>',
+    req: '<svg class="drawer-kpi-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg>',
+    cache: '<svg class="drawer-kpi-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3M20 6v5M4 12c0 1.7 3.6 3 8 3m3 2 2 2 5-5"/></svg>',
+    speed: '<svg class="drawer-kpi-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.6 18a9 9 0 1 1 16.8 0H3.6ZM12 14l4.8-5.6"/><circle cx="12" cy="14" r="1.4"/></svg>',
+    ttft: '<svg class="drawer-kpi-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M10 2.5h4M12 2.5V6m5.6 2.6 1.8-1.8M12 10v3.8l2.8 1.5"/></svg>'
+  };
+
+  function buildTokenPartCell(label, toneCls, amount, total) {
+    var escapeHtml = App.escapeHtml;
+    var p = App.dualParts(amount);
+    var share = App.pctStr(amount, total);
+    var tip = label + ' ' + p.full + ' Token（占 ' + share + '）';
+    return '<div class="drawer-tb-cell" title="' + escapeHtml(tip) + '">' +
+      '<div class="drawer-tb-head"><i class="drawer-tb-dot ' + toneCls + '" aria-hidden="true"></i><span>' + escapeHtml(label) + '</span><span class="drawer-tb-pct tabular-nums">' + share + '</span></div>' +
+      '<div class="drawer-tb-val tabular-nums">' + escapeHtml(p.compact) + '</div>' +
+      (p.same ? '' : '<div class="drawer-tb-exact tabular-nums">' + escapeHtml(p.full) + '</div>') +
+    '</div>';
+  }
+
+  function buildQuadMetricCard(iconSvg, label, valueText, subText, titleText) {
+    var escapeHtml = App.escapeHtml;
+    return '<div class="drawer-kpi-card" title="' + escapeHtml(titleText || (valueText + (subText ? ' · ' + subText : ''))) + '">' +
+      '<div class="drawer-kpi-head">' + iconSvg + '<span class="drawer-kpi-k">' + escapeHtml(label) + '</span></div>' +
+      '<div class="drawer-kpi-v tabular-nums">' + escapeHtml(valueText) + '</div>' +
+      '<div class="drawer-kpi-sub tabular-nums">' + escapeHtml(subText) + '</div>' +
+    '</div>';
+  }
+
+  function buildDrawerTokenHeroHtml(st) {
+    var escapeHtml = App.escapeHtml;
+    var totDual = App.dualParts(st.total);
+    var totShare = App.pctStr(st.total, st.aggTotal);
+    var inPct = st.total > 0 ? (st.input / st.total) * 100 : 0;
+    var cachePct = st.total > 0 ? (st.cacheRead / st.total) * 100 : 0;
+    var outPct = st.total > 0 ? (st.output / st.total) * 100 : 0;
+    var trackHtml = st.total > 0
+      ? '<div class="drawer-token-track" aria-hidden="true">' +
+          (inPct > 0 ? '<i class="seg-in" style="width:' + inPct.toFixed(2) + '%"></i>' : '') +
+          (cachePct > 0 ? '<i class="seg-cache" style="width:' + cachePct.toFixed(2) + '%"></i>' : '') +
+          (outPct > 0 ? '<i class="seg-out" style="width:' + outPct.toFixed(2) + '%"></i>' : '') +
+        '</div>'
+      : '<div class="drawer-token-track is-empty" aria-hidden="true"></div>';
+    return '<div class="drawer-token-hero" title="' + escapeHtml('总 Token ' + totDual.full + ' · 占当前筛选总量 ' + totShare) + '">' +
+      '<div class="drawer-token-head">' +
+        '<span class="drawer-token-title">' + DRAWER_ICONS.token + '<span>' + (st.hasSubs ? '总 Token（含子代理）' : '总 Token') + '</span></span>' +
+        '<span class="drawer-token-share tabular-nums">占筛选总量 ' + totShare + '</span>' +
+      '</div>' +
+      '<div class="drawer-token-val-row">' +
+        '<span class="drawer-token-val tabular-nums">' + escapeHtml(totDual.compact) + '</span>' +
+        (totDual.same ? '' : '<span class="drawer-token-exact tabular-nums">' + escapeHtml(totDual.full) + '</span>') +
+      '</div>' +
+      trackHtml +
+      '<div class="drawer-token-breakdown">' +
+        buildTokenPartCell('输入', 'is-in', st.input, st.total) +
+        buildTokenPartCell('缓存读取', 'is-cache', st.cacheRead, st.total) +
+        buildTokenPartCell('输出', 'is-out', st.output, st.total) +
+      '</div>' +
+    '</div>';
+  }
+
+  function buildDrawerTtftSummary(st, fmtTtft, fmtFull) {
+    var ttftMain = (st.p50Ttft !== null && st.p50Ttft > 0) ? st.p50Ttft : ((st.avgTtft !== null && st.avgTtft > 0) ? st.avgTtft : null);
+    if (!((st.ttftSamples || 0) > 0 && ttftMain !== null)) {
+      return { value: '—', sub: '暂无首字计时', title: '暂无有效首 Token 延迟样本' };
+    }
+    var subParts = [];
+    if (st.avgTtft !== null && st.avgTtft > 0) subParts.push('均 ' + fmtTtft(st.avgTtft));
+    if (st.p90Ttft !== null && st.p90Ttft > 0) subParts.push('P90 ' + fmtTtft(st.p90Ttft));
+    if (!subParts.length) subParts.push(fmtFull(st.ttftSamples) + ' 样本');
+    return {
+      value: fmtTtft(ttftMain),
+      sub: subParts.join(' · '),
+      title: '首字中位数 ' + fmtTtft(ttftMain) +
+        (st.avgTtft !== null && st.avgTtft > 0 ? (' · 平均 ' + fmtTtft(st.avgTtft)) : '') +
+        (st.p90Ttft !== null && st.p90Ttft > 0 ? (' · P90 ' + fmtTtft(st.p90Ttft)) : '') +
+        '（有效样本 ' + fmtFull(st.ttftSamples) + ' 条）'
+    };
+  }
+
+  function buildDrawerQuadMetricsHtml(st) {
     var fmtFull = App.fmtFull;
     var fmtSpeed = App.fmtSpeed;
-    var pctStr = App.pctStr;
-    var makeStatBox = App.makeStatBox;
-    return (
-      makeStatBox(st.hasSubs ? '总 Token（含子代理）' : '总 Token', { n: st.total, primary: true, sub: '占当前筛选总量 ' + pctStr(st.total, st.aggTotal) }) +
-      makeStatBox('请求次数', { n: st.requests, sub: st.hasSubs ? ('主 ' + fmtFull(st.mainRequests) + ' · 子代理 ' + fmtFull(st.subRequests)) : '当前筛选命中' }) +
-      makeStatBox('缓存命中率', { text: st.hitRateText, sub: 'cache / (input + cache)' }) +
-      makeStatBox('输入', { n: st.input, sub: '占 ' + pctStr(st.input, st.total) }) +
-      makeStatBox('缓存读取', { n: st.cacheRead, sub: '占 ' + pctStr(st.cacheRead, st.total) }) +
-      makeStatBox('输出', { n: st.output, sub: '占 ' + pctStr(st.output, st.total) }) +
-      makeStatBox('加权均速', {
-        text: fmtSpeed(st.weightedSpeed),
-        sub: st.speedSamples > 0 ? ('P50 ' + fmtSpeed(st.p50Speed) + ' · ' + fmtFull(st.speedSamples) + ' 样本') : '无有效样本',
-        title: st.speedSamples > 0 ? ('加权均速 ' + fmtSpeed(st.weightedSpeed) + '，P50 ' + fmtSpeed(st.p50Speed)) : '无有效样本'
-      })
-    );
+    var fmtTtft = typeof App.formatTtft === 'function' ? App.formatTtft : function (v) { return v > 0 ? v.toFixed(2) + ' s' : '—'; };
+    var reqDual = App.dualParts(st.requests);
+    var reqSub = st.hasSubs ? ('主 ' + fmtFull(st.mainRequests) + ' · 子代理 ' + fmtFull(st.subRequests)) : '当前筛选命中';
+    var speedSub = st.speedSamples > 0 ? ('中位 ' + fmtSpeed(st.p50Speed) + ' · ' + fmtFull(st.speedSamples) + ' 样本') : '无有效样本';
+    var speedTitle = st.speedSamples > 0
+      ? ('加权均速 ' + fmtSpeed(st.weightedSpeed) + '，中位数 ' + fmtSpeed(st.p50Speed) + '（' + fmtFull(st.speedSamples) + ' 条样本）')
+      : '无有效样本';
+    var ttft = buildDrawerTtftSummary(st, fmtTtft, fmtFull);
+    return '<div class="drawer-kpi-quad">' +
+      buildQuadMetricCard(DRAWER_ICONS.req, '请求次数', reqDual.compact, reqSub, '共 ' + reqDual.full + ' 次请求 · ' + reqSub) +
+      buildQuadMetricCard(DRAWER_ICONS.cache, '缓存命中率', st.hitRateText, '缓存 ÷ (输入 + 缓存)', '缓存命中率 ' + st.hitRateText) +
+      buildQuadMetricCard(DRAWER_ICONS.speed, '输出速度', fmtSpeed(st.weightedSpeed), speedSub, speedTitle) +
+      buildQuadMetricCard(DRAWER_ICONS.ttft, '首字中位数', ttft.value, ttft.sub, ttft.title) +
+    '</div>';
+  }
+
+  function buildDrawerStatsBoxesHtml(st) {
+    return buildDrawerTokenHeroHtml(st) + buildDrawerQuadMetricsHtml(st);
   }
 
   function renderDrawerViewModel(vm) {

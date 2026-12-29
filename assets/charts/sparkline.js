@@ -105,19 +105,47 @@
   }
 
   function computeSparkYBounds(minV, maxV, minZero) {
+    if (!Number.isFinite(minV) || !Number.isFinite(maxV)) {
+      return { yMin: 0, yMax: 1, allZero: true, isConstant: true };
+    }
     var allZero = maxV === 0 && minV === 0;
     var isConstant = maxV === minV;
     if (allZero || isConstant) return { yMin: 0, yMax: 1, allZero: allZero, isConstant: isConstant };
     var span = maxV - minV;
+    if (!Number.isFinite(span) || !(span > 0)) {
+      return { yMin: minV, yMax: maxV, allZero: false, isConstant: false, overflowSpan: true };
+    }
     if (minZero && minV >= 0) return { yMin: 0, yMax: maxV, allZero: false, isConstant: false };
-    if (minV > 0) return { yMin: Math.max(0, minV - span * 0.35), yMax: maxV + span * 0.12, allZero: false, isConstant: false };
-    if (minV < 0) return { yMin: minV - span * 0.15, yMax: maxV + span * 0.15, allZero: false, isConstant: false };
+    if (minV > 0) {
+      var padUp = maxV + span * 0.12;
+      return { yMin: Math.max(0, minV - span * 0.35), yMax: Number.isFinite(padUp) ? padUp : maxV, allZero: false, isConstant: false };
+    }
+    if (minV < 0) {
+      var lo = minV - span * 0.15;
+      var hi = maxV + span * 0.15;
+      return { yMin: Number.isFinite(lo) ? lo : minV, yMax: Number.isFinite(hi) ? hi : maxV, allZero: false, isConstant: false };
+    }
     return { yMin: 0, yMax: maxV, allZero: false, isConstant: false };
+  }
+
+  function projectSparkY(vk, geom, domain) {
+    if (domain.allZero) return geom.baseY;
+    if (domain.isConstant) return geom.padT + geom.innerH * 0.45;
+    var span = domain.yMax - domain.yMin;
+    var ratio;
+    if (domain.overflowSpan || !Number.isFinite(span) || !(span > 0)) {
+      var halfSpan = (domain.yMax / 2) - (domain.yMin / 2);
+      ratio = (Number.isFinite(halfSpan) && halfSpan > 0) ? (((vk / 2) - (domain.yMin / 2)) / halfSpan) : 0.5;
+    } else {
+      ratio = (vk - domain.yMin) / span;
+    }
+    return geom.padT + geom.innerH * (1 - Math.max(0, Math.min(1, ratio)));
   }
 
   function buildSparkPointsAndSegments(values, geom, domain, connectNulls) {
     var n = values.length;
     var pts = new Array(n);
+    var validPts = [];
     var segments = [];
     var currentSeg = [];
     for (var k = 0; k < n; k++) {
@@ -131,17 +159,31 @@
         continue;
       }
       var x = n === 1 ? (geom.padX + geom.innerW / 2) : (geom.padX + (k / (n - 1)) * geom.innerW);
-      var y = domain.allZero
-        ? geom.baseY
-        : domain.isConstant
-          ? (geom.padT + geom.innerH * 0.45)
-          : (geom.padT + geom.innerH * (1 - (vk - domain.yMin) / (domain.yMax - domain.yMin)));
+      var y = projectSparkY(vk, geom, domain);
       var ptObj = { x: x, y: y, val: vk, idx: k };
       pts[k] = ptObj;
+      validPts.push(ptObj);
       currentSeg.push(ptObj);
     }
     if (currentSeg.length) segments.push(currentSeg);
-    return { pts: pts, segments: segments };
+    return { pts: pts, validPts: validPts, segments: segments };
+  }
+
+  function findNearestValidIdx(validPts, svgX) {
+    var len = validPts.length;
+    if (len === 0) return -1;
+    if (len === 1) return validPts[0].idx;
+    var lo = 0;
+    var hi = len - 1;
+    while (lo < hi) {
+      var mid = (lo + hi) >>> 1;
+      if (validPts[mid].x < svgX) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) return validPts[0].idx;
+    var prevPt = validPts[lo - 1];
+    var currPt = validPts[lo];
+    return (svgX - prevPt.x <= currPt.x - svgX) ? prevPt.idx : currPt.idx;
   }
 
   function appendSparkGradient(svg, gradId, color) {
@@ -189,11 +231,12 @@
     }
   }
 
-  function bindSparkHover(svg, geom, pts, opts, color, tokens) {
+  function bindSparkHover(svg, geom, pts, validPts, opts, color, tokens) {
     var rawLabels = opts && Array.isArray(opts.labels) ? opts.labels : null;
     var rawFormatOpt = opts && typeof opts.format === 'function' ? opts.format : null;
     var tooltipFormatOpt = opts && typeof opts.tooltipFormat === 'function' ? opts.tooltipFormat : null;
     var unit = opts && opts.unit ? String(opts.unit) : '';
+    var connectNulls = Boolean(opts && opts.connectNulls);
     var n = pts.length;
 
     var guideLine = createSvgEl('line', {
@@ -210,6 +253,7 @@
       svg, geom.vbW, geom.vbH,
       function (svgX, svgY) {
         if (svgX < 0 || svgX > geom.vbW || svgY < 0 || svgY > geom.vbH) return -1;
+        if (connectNulls && validPts.length < n) return findNearestValidIdx(validPts, svgX);
         return n === 1 ? 0 : Math.round(Math.max(0, Math.min(1, (svgX - geom.padX) / geom.innerW)) * (n - 1));
       },
       function (idx) {
@@ -268,6 +312,7 @@
     var built = buildSparkPointsAndSegments(parsed.values, geom, domain, Boolean(opts && opts.connectNulls));
 
     var svg = createResponsiveSvg(vbW, vbH);
+    if (opts && opts.fillHeight) svg.style.height = '100%';
     var gradId = nextId('spark');
     appendSparkGradient(svg, gradId, color);
     renderSparkSegments(svg, built.segments, {
@@ -279,7 +324,7 @@
       allZero: domain.allZero,
       lastValidIdx: parsed.lastValidIdx
     });
-    bindSparkHover(svg, geom, built.pts, opts, color, tokens);
+    bindSparkHover(svg, geom, built.pts, built.validPts, opts, color, tokens);
     el.appendChild(svg);
   }
 

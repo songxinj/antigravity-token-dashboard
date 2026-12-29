@@ -33,8 +33,10 @@ def _search_done_step_ts(
     done_step_ts_list: Sequence[int | None],
     total_ords: int | None,
     valid_upper: int,
+    *,
+    nearest_done_ts: Sequence[int | None] | None = None,
 ) -> int | None:
-    """Resolve ordinal timestamp via proportional center with symmetric nearest valid fallback (left tie-break)."""
+    """Resolve ordinal timestamp via proportional center with O(1) precomputed or symmetric fallback."""
     n_done = len(done_step_ts_list)
     if n_done == 0:
         return None
@@ -43,6 +45,9 @@ def _search_done_step_ts(
     else:
         center = ord_i
     center = max(0, min(center, n_done - 1))
+
+    if nearest_done_ts is not None and center < len(nearest_done_ts):
+        return nearest_done_ts[center]
 
     cand0 = done_step_ts_list[center]
     if cand0 is not None and is_valid_record_ts(cand0, max_ts=valid_upper):
@@ -71,6 +76,7 @@ def _pick_nearest_step_ts(
     max_valid_ts: int | None = None,
     sorted_step_idxs: list[int] | None = None,
     sorted_step_ts: list[tuple[int, int]] | None = None,
+    nearest_done_ts: Sequence[int | None] | None = None,
 ) -> int | None:
     """Find the nearest valid timestamp using step_idx first, else proportional ordinal alignment."""
     valid_upper = max_valid_epoch_sec() if max_valid_ts is None else max_valid_ts
@@ -89,7 +95,9 @@ def _pick_nearest_step_ts(
                 return _pick_nearest_step_ts_by_idx(step_idx, [k for k, _ in sorted_items], sorted_items)
 
     if done_step_ts_list:
-        found = _search_done_step_ts(ord_i, done_step_ts_list, total_ords, valid_upper)
+        found = _search_done_step_ts(
+            ord_i, done_step_ts_list, total_ords, valid_upper, nearest_done_ts=nearest_done_ts
+        )
         if found is not None:
             return found
 
@@ -100,6 +108,15 @@ def _pick_nearest_step_ts(
         if valid_vals:
             return max(valid_vals)
     return None
+
+
+def _precompute_nearest_valid_ts(ts_seq: Sequence[int | None], valid_upper: int) -> list[int | None]:
+    """Filter out invalid timestamps and precompute nearest neighbor for every index in O(N)."""
+    cleaned = [
+        v if (v is not None and is_valid_record_ts(v, max_ts=valid_upper)) else None
+        for v in ts_seq
+    ]
+    return _precompute_nearest_direct_ts(cleaned)
 
 
 def _precompute_nearest_direct_ts(direct_ts_seq: Sequence[int | None]) -> list[int | None]:
@@ -143,5 +160,6 @@ __all__ = [
     "_pick_nearest_step_ts",
     "_pick_nearest_step_ts_by_idx",
     "_precompute_nearest_direct_ts",
+    "_precompute_nearest_valid_ts",
     "_search_done_step_ts",
 ]

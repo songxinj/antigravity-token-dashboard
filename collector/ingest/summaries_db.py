@@ -17,6 +17,7 @@ from collector.core.sqlite_io import (
     connect_sqlite_ro_with_retry,
     is_missing_table_error,
     run_sqlite_ro_with_retry,
+    sqlite_ro_snapshot,
 )
 from collector.ingest.uris import (
     _parse_iso_epoch_sec,
@@ -67,20 +68,21 @@ def _read_parents_table(cur: sqlite3.Cursor) -> dict[str, str]:
 
 
 def _query_summaries_once(conn: sqlite3.Connection) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    cur = conn.cursor()
-    cols = {
-        str(row[1]).lower()
-        for row in cur.execute("PRAGMA table_info(conversation_summaries)").fetchall()
-        if len(row) > 1
-    }
-    if "conversation_id" not in cols:
-        return {}, {}
+    with sqlite_ro_snapshot(conn) as cur:
+        cols = {
+            str(row[1]).lower()
+            for row in cur.execute("PRAGMA table_info(conversation_summaries)").fetchall()
+            if len(row) > 1
+        }
+        if "conversation_id" not in cols:
+            return {}, {}
 
-    col_exprs = [col if col in cols else "''" for col in _SUMMARY_OPTIONAL_COLS]
-    cur.execute(f"SELECT conversation_id, {', '.join(col_exprs)} FROM conversation_summaries")
+        col_exprs = [col if col in cols else "''" for col in _SUMMARY_OPTIONAL_COLS]
+        rows = cur.execute(f"SELECT conversation_id, {', '.join(col_exprs)} FROM conversation_summaries").fetchall()
+        parents = _read_parents_table(cur)
 
     summaries: dict[str, dict[str, Any]] = {}
-    for conv_id, title, preview, last_mod, ws_uris, agent_name, parent_id in cur.fetchall():
+    for conv_id, title, preview, last_mod, ws_uris, agent_name, parent_id in rows:
         if not conv_id:
             continue
         ws_label, ws_path = parse_workspace(ws_uris)
@@ -94,7 +96,7 @@ def _query_summaries_once(conn: sqlite3.Connection) -> tuple[dict[str, dict[str,
             "parent": str(parent_id).strip() if parent_id else "",
             "swarm_title": "",
         }
-    return summaries, _read_parents_table(cur)
+    return summaries, parents
 
 
 def _read_single_summaries_db_checked(
@@ -145,8 +147,9 @@ def _extract_swarm_title_from_file(mpath: Path) -> str:
 
 
 def load_swarm_titles(root_dir: Path, is_default_root: bool = True) -> dict[str, str]:
-    """Load clean Swarm titles from brain/*/.system_generated/swarm/members.json via os.scandir."""
+    """Load clean Swarm titles from brain/*/.system_generated/swarm/members.json (newest wins)."""
     titles: dict[str, str] = {}
+    ranks: dict[str, tuple[int, int]] = {}
     for src_root in iter_source_roots(root_dir, is_default_root):
         bdir = src_root / "brain"
         try:
@@ -158,21 +161,27 @@ def load_swarm_titles(root_dir: Path, is_default_root: bool = True) -> dict[str,
         except OSError:
             continue
         for entry in entries:
-            if entry.name in titles:
+            mpath = Path(entry.path) / ".system_generated" / "swarm" / "members.json"
+            try:
+                st = os.stat(mpath)
+            except OSError:
                 continue
-            cleaned = _extract_swarm_title_from_file(
-                Path(entry.path) / ".system_generated" / "swarm" / "members.json"
-            )
+            rank = (int(st.st_mtime_ns), int(st.st_size))
+            if entry.name in ranks and rank <= ranks[entry.name]:
+                continue
+            cleaned = _extract_swarm_title_from_file(mpath)
             if cleaned:
+                ranks[entry.name] = rank
                 titles[entry.name] = cleaned
     return titles
 
 
 def _merge_summary_entry(cur_meta: dict[str, Any], incoming: dict[str, Any]) -> None:
+    incoming_newer = int(incoming.get("last_mod_ts") or 0) > int(cur_meta.get("last_mod_ts") or 0)
     for key in ("title", "preview", "last_mod_ts", "agent", "parent"):
-        if not cur_meta[key] and incoming[key]:
+        if incoming[key] and (incoming_newer or not cur_meta[key]):
             cur_meta[key] = incoming[key]
-    if cur_meta["workspace"] == NO_WORKSPACE_LABEL and incoming["workspace"] != NO_WORKSPACE_LABEL:
+    if incoming["workspace"] != NO_WORKSPACE_LABEL and (incoming_newer or cur_meta["workspace"] == NO_WORKSPACE_LABEL):
         cur_meta["workspace"] = incoming["workspace"]
         cur_meta["workspace_path"] = incoming["workspace_path"]
 

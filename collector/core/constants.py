@@ -7,11 +7,6 @@ import re
 TOKEN_FIELDS = ("input_tokens", "cache_read_tokens", "output_tokens")
 SIBLING_DIR_NAMES = ("antigravity-ide", "antigravity-cli")
 
-USER_REQUEST_RE = re.compile(
-    r"<USER_REQUEST>(.*?)</USER_REQUEST>", re.DOTALL | re.IGNORECASE
-)
-OPEN_USER_REQUEST_RE = re.compile(r"^\s*<USER_REQUEST>", re.IGNORECASE)
-CLOSE_USER_REQUEST_RE = re.compile(r"</USER_REQUEST>\s*$", re.IGNORECASE)
 WIN_DRIVE_URI_RE = re.compile(r"^[A-Za-z](?:%3A|:)")
 PLACEHOLDER_MODEL_RE = re.compile(r"^MODEL_PLACEHOLDER_M(\d+)$", re.IGNORECASE)
 
@@ -22,7 +17,7 @@ TIER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Low", re.compile(r"\blow\b", re.IGNORECASE)),
 )
 
-GEMINI_SUBFAMILIES = ("hydrogen", "neon", "argon", "carbon")
+GEMINI_SUBFAMILIES = ("hydrogen", "neon", "argon", "carbon", "helium")
 
 NO_WORKSPACE_LABEL = "(无工作区)"
 CONTEXT_COMPACTION_MODEL = "Context Compaction"
@@ -61,12 +56,14 @@ SQLITE_SOURCE_TIMEOUT_SEC = 0.5
 TRANSCRIPT_READ_CHUNK_BYTES = 512 * 1024
 TRANSCRIPT_WHOLE_READ_LIMIT = 16 * 1024 * 1024
 
-CACHE_SCHEMA_VERSION = 12
+CACHE_SCHEMA_VERSION = 13
 CACHE_FILENAME = ".collect_cache.json"
 CACHE_DB_FILENAME = ".collect_cache.sqlite"
 CACHE_DB_SCHEMA_VERSION = 1
-DB_SCHEMA_VERSION = 3
+DB_SCHEMA_VERSION = 4
 DB_FILENAME = "dashboard.sqlite"
+PACKED_MAX_MODEL_IDX = 4096
+PACKED_MAX_ROOT_IDX = 16_777_216
 SQLITE_RO_RETRY_ATTEMPTS = 6
 SQLITE_RO_RETRY_BASE_DELAY = 0.03
 DEFAULT_COLLECT_LOCK_TIMEOUT_SEC = 180.0
@@ -115,6 +112,12 @@ STEP_STATUS_DONE = 3
 STEP_STATUS_SUPERSEDED = 5
 STEP_STATUS_CANCELLED = 6
 STEP_STATUS_ERROR = 7
+TERMINAL_STEP_STATUSES = frozenset((
+    STEP_STATUS_DONE,
+    STEP_STATUS_SUPERSEDED,
+    STEP_STATUS_CANCELLED,
+    STEP_STATUS_ERROR,
+))
 
 # Protobuf field numbers: top-level `gen_metadata.data`
 PB_GEN_WRAPPED = 1
@@ -227,6 +230,15 @@ MODEL_ID_MAP: dict[str, str] = {
     "gemini-4-argon-trial-high": "Gemini 4 Argon (High)",
     "gemini-4-argon-trial-medium": "Gemini 4 Argon (Medium)",
     "gemini-4-argon-trial-low": "Gemini 4 Argon (Low)",
+    "gemini-helium-xhigh": "Gemini Helium (XHigh)",
+    "gemini-helium-high": "Gemini Helium (High)",
+    "gemini-helium-medium": "Gemini Helium (Medium)",
+    "gemini-helium-low": "Gemini Helium (Low)",
+    "gemini-4-helium-xhigh": "Gemini Helium (XHigh)",
+    "gemini-4-helium-high": "Gemini Helium (High)",
+    "gemini-4-helium-medium": "Gemini Helium (Medium)",
+    "gemini-4-helium-low": "Gemini Helium (Low)",
+    "gemini-pro-orchestrator": "Orchestrator (Carbon)",
     "gemini-pro-orchestrator-g1-pro": "Orchestrator (Argon)",
     "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
     "gemini-pro-default": "Gemini 3.1 Pro (High)",
@@ -252,6 +264,8 @@ FAMILY_BASE_MAP: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "gemini-4-carbon": ("Gemini 4 Carbon", "High", ("High", "Medium", "Low")),
     "gemini-4-argon": ("Gemini 4 Argon", "Medium", ("High", "Medium", "Low")),
     "gemini-4-argon-trial": ("Gemini 4 Argon", "Medium", ("High", "Medium", "Low")),
+    "gemini-helium": ("Gemini Helium", "High", ("XHigh", "High", "Medium", "Low")),
+    "gemini-4-helium": ("Gemini Helium", "High", ("XHigh", "High", "Medium", "Low")),
 }
 
 WANTED_GEN_TOP_FIELDS = frozenset((PB_GEN_WRAPPED, PB_GEN_STREAM_ERROR))

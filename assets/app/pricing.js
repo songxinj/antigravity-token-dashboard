@@ -8,6 +8,8 @@
   var SETTINGS_FETCH_TIMEOUT_MS = 4000;
 
   var settingsSaveTimer = null;
+  var settingsSaveInFlight = false;
+  var pendingSettingsPatch = null;
   var pricingMutationSeq = 0;
   var pendingPreHydrateEdit = false;
 
@@ -33,6 +35,7 @@
     return {
       currency: state.pricing.currency,
       rate: state.pricing.rate,
+      rateCustom: Boolean(state.pricing.rateCustom),
       autoSync: Boolean(state.pricing.autoSync),
       overrides: overridesOut,
       live: state.pricing.live || null
@@ -56,18 +59,38 @@
     } catch (e) {}
   }
 
+  function drainServerSettingsQueue() {
+    if (settingsSaveInFlight || !pendingSettingsPatch || !state.syncAvailable || typeof fetch !== 'function') return;
+    var patchToSend = pendingSettingsPatch;
+    pendingSettingsPatch = null;
+    settingsSaveInFlight = true;
+    try {
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patchToSend)
+      }).then(function (res) {
+        if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 0));
+      }).catch(function () {
+        if (!pendingSettingsPatch && typeof App.showToast === 'function') {
+          App.showToast('保存单价设置至本地服务失败，已暂存在浏览器', true);
+        }
+      }).finally(function () {
+        settingsSaveInFlight = false;
+        if (pendingSettingsPatch) drainServerSettingsQueue();
+      });
+    } catch (e) {
+      settingsSaveInFlight = false;
+    }
+  }
+
   function scheduleServerSettingsSave(patch) {
     if (!state.syncAvailable || typeof fetch !== 'function') return;
+    pendingSettingsPatch = Object.assign({}, pendingSettingsPatch || {}, patch);
     if (settingsSaveTimer) clearTimeout(settingsSaveTimer);
     settingsSaveTimer = setTimeout(function () {
       settingsSaveTimer = null;
-      try {
-        fetch('/api/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patch)
-        }).catch(function () {});
-      } catch (e) {}
+      drainServerSettingsQueue();
     }, SETTINGS_SYNC_DEBOUNCE_MS);
   }
 
@@ -109,6 +132,8 @@
 
   function applyHydratedServerSettings(serverPricing) {
     state.pricing = App.sanitizePricingConfigObject(serverPricing);
+    // 递增变更序列以失效 agg.derived.prevCost 缓存，但不置 pendingPreHydrateEdit
+    pricingMutationSeq += 1;
     savePricingConfigLocalOnly();
     if (typeof App.syncDashboardAfterPricing === 'function') App.syncDashboardAfterPricing();
     if (typeof App.updatePricingModalHeaderMeta === 'function') App.updatePricingModalHeaderMeta();
@@ -157,12 +182,13 @@
     return true;
   }
 
-  function resetPricingToDefault() {
+  function resetPricingToDefault(opts) {
     var defaultRate = (App.PRICING_CATALOG && App.PRICING_CATALOG.defaultUsdCnyRate) || App.DEFAULT_USD_CNY_RATE;
     state.pricing.rate = defaultRate;
+    state.pricing.rateCustom = false;
     state.pricing.overrides = Object.create(null);
     state.pricing.live = null;
-    savePricingConfig();
+    if (!(opts && opts.skipSave)) savePricingConfig();
   }
 
   function reconcileOverridesAfterLiveSync(validIncomingKeys, preserveOverrides) {
@@ -195,6 +221,9 @@
     var incomingRate = App.sanitizeRateNum(payload && payload.rate);
     var incomingPrices = (payload && payload.prices && typeof payload.prices === 'object') ? payload.prices : {};
     var hasIncomingPrices = Object.keys(incomingPrices).length > 0;
+    var mergedModels = hasIncomingPrices
+      ? (preserveOverrides && prevLive && prevLive.models ? Object.assign({}, prevLive.models, incomingPrices) : incomingPrices)
+      : (prevLive ? prevLive.models : {});
     var sanitizedIncoming = App.sanitizeLivePricing({
       syncedAt: payload && (payload.synced_at || payload.syncedAt),
       rate: incomingRate !== null ? incomingRate : (prevLive ? prevLive.rate : null),
@@ -207,14 +236,18 @@
       priceSource: (hasIncomingPrices && payload && (payload.price_source || payload.priceSource))
         ? (payload.price_source || payload.priceSource)
         : (prevLive ? prevLive.priceSource : ''),
-      models: hasIncomingPrices ? incomingPrices : (prevLive ? prevLive.models : {})
+      models: mergedModels
     });
 
     if (sanitizedIncoming) state.pricing.live = sanitizedIncoming;
 
+    var defaultRate = (App.PRICING_CATALOG && App.PRICING_CATALOG.defaultUsdCnyRate) || App.DEFAULT_USD_CNY_RATE;
+    var prevBaseRate = (prevLive && prevLive.rate !== null) ? prevLive.rate : defaultRate;
+    var userCustomizedRate = Boolean(state.pricing.rateCustom) || Math.abs(state.pricing.rate - prevBaseRate) > 1e-6;
     var rateUpdated = false;
-    if (incomingRate !== null) {
+    if (incomingRate !== null && (!preserveOverrides || !userCustomizedRate)) {
       state.pricing.rate = incomingRate;
+      if (!preserveOverrides) state.pricing.rateCustom = false;
       rateUpdated = true;
     }
 
@@ -239,10 +272,10 @@
 
   App.getPricingMutationSeq = getPricingMutationSeq;
   App.markPricingMutated = markPricingMutated;
+  App.scheduleServerSettingsSave = scheduleServerSettingsSave;
   App.loadPricingConfig = loadPricingConfig;
   App.savePricingConfig = savePricingConfig;
   App.hydrateSettingsFromServer = hydrateSettingsFromServer;
-  App.scheduleServerSettingsSave = scheduleServerSettingsSave;
   App.resetModelPriceOverride = resetModelPriceOverride;
   App.resetPricingToDefault = resetPricingToDefault;
   App.applyLivePricingSync = applyLivePricingSync;

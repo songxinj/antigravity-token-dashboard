@@ -5,6 +5,7 @@
   var dom = App.dom;
   var state = App.state;
   var View = App.MultiSelectView;
+  var ModelGroups = App.ModelFilterGroups;
 
   function bindTriggerKeydown(cfg, btnEl, getListEl, rowSelector, setFocus, toggleOptionByRow) {
     btnEl.addEventListener('keydown', function (e) {
@@ -55,9 +56,14 @@
     });
   }
 
-  function bindOptionListClick(cfg, listEl, rowSelector, toggleOptionByRow) {
+  function bindOptionListClick(cfg, listEl, rowSelector, ctrl) {
     // 仅监听 click：复选框点击同时会派发 change，避免双击回弹
     listEl.addEventListener('click', function (e) {
+      var head = cfg.getGroup ? e.target.closest('.dropdown-group-head[data-group-key]') : null;
+      if (head) {
+        ctrl.toggleGroup(head.getAttribute('data-group-key'));
+        return;
+      }
       var row = e.target.closest(rowSelector);
       if (!row) return;
       var allRows = listEl.querySelectorAll(rowSelector);
@@ -67,11 +73,36 @@
         allRows[ri].classList.toggle('is-focused', isRow);
       }
       if (e.target && e.target.type === 'checkbox') {
-        toggleOptionByRow(row, !!e.target.checked);
+        ctrl.toggleOptionByRow(row, !!e.target.checked);
       } else {
-        toggleOptionByRow(row);
+        ctrl.toggleOptionByRow(row);
       }
     });
+  }
+
+  function bindMultiSelectBulkActions(cfg, ctrl, selectAllEl, clearAllEl, groupBarEl) {
+    if (groupBarEl) {
+      groupBarEl.addEventListener('click', function (e) {
+        var pill = e.target.closest('.dropdown-group-pill[data-group-key]');
+        if (pill) ctrl.setGroupFilter(pill.getAttribute('data-group-key'));
+      });
+    }
+    if (selectAllEl) {
+      selectAllEl.addEventListener('click', function () {
+        ctrl.selectAll();
+        ctrl.syncCheckboxesUI();
+        state.page = 1;
+        App.scheduleRecompute();
+      });
+    }
+    if (clearAllEl) {
+      clearAllEl.addEventListener('click', function () {
+        state[cfg.selectedStateKey].clear();
+        ctrl.syncCheckboxesUI();
+        state.page = 1;
+        App.scheduleRecompute();
+      });
+    }
   }
 
   function bindMultiSelectDom(cfg, ctrl) {
@@ -101,75 +132,118 @@
     if (menuEl) {
       bindMenuKeyboard(cfg, menuEl, searchEl, selectAllEl, clearAllEl, ctrl.getListEl, ctrl.rowSelector, ctrl.setFocus, ctrl.toggleOptionByRow);
     }
-    if (listEl) bindOptionListClick(cfg, listEl, ctrl.rowSelector, ctrl.toggleOptionByRow);
-    if (selectAllEl) {
-      selectAllEl.addEventListener('click', function () {
-        ctrl.selectAll();
-        ctrl.syncCheckboxesUI();
-        state.page = 1;
-        App.scheduleRecompute();
-      });
+    if (listEl) bindOptionListClick(cfg, listEl, ctrl.rowSelector, ctrl);
+    bindMultiSelectBulkActions(cfg, ctrl, selectAllEl, clearAllEl, ctrl.getGroupBarEl());
+  }
+
+  function findRowTargetKeys(cfg, items, rawAttr) {
+    if (rawAttr === null) return null;
+    if (cfg.getKeys) {
+      for (var i = 0; i < items.length; i++) {
+        if (String(cfg.getKey(items[i])) === rawAttr) return cfg.getKeys(items[i]);
+      }
+      return null;
     }
-    if (clearAllEl) {
-      clearAllEl.addEventListener('click', function () {
-        state[cfg.selectedStateKey].clear();
-        ctrl.syncCheckboxesUI();
-        state.page = 1;
-        App.scheduleRecompute();
-      });
-    }
+    var key = cfg.parseKey(rawAttr);
+    return key === null ? null : [key];
   }
 
   function toggleMultiSelectOptionRow(cfg, ctrl, row, forcedChecked) {
     if (!row) return;
-    var key = cfg.parseKey(row.getAttribute(cfg.attrName));
-    if (key === null) return;
+    var items = cfg.getItems() || [];
+    var targetKeys = findRowTargetKeys(cfg, items, row.getAttribute(cfg.attrName));
+    if (!targetKeys || !targetKeys.length) return;
     var selected = state[cfg.selectedStateKey];
-    var checked = typeof forcedChecked === 'boolean' ? forcedChecked : !selected.has(key);
-    if (checked) selected.add(key);
-    else selected.delete(key);
-    row.classList.toggle('is-selected', checked);
-    row.setAttribute('aria-selected', checked ? 'true' : 'false');
-    var cb = row.querySelector('input[type="checkbox"]');
-    if (cb) cb.checked = checked;
+    var allNow = targetKeys.every(function (k) { return selected.has(k); });
+    var checked = typeof forcedChecked === 'boolean' ? forcedChecked : !allNow;
+    for (var i = 0; i < targetKeys.length; i++) {
+      if (checked) selected.add(targetKeys[i]);
+      else selected.delete(targetKeys[i]);
+    }
+    View.applyOptionRowState(row, { sel: checked ? targetKeys.length : 0, total: targetKeys.length, all: checked, partial: false });
+    if (cfg.getGroup) View.syncGroupControls(cfg, ctrl.getListEl(), ctrl.getGroupBarEl(), items, selected);
     ctrl.syncTriggerLabel();
     state.page = 1;
     App.scheduleRecompute();
   }
 
+  function toggleGroupSelection(cfg, ctrl, groupKey) {
+    if (!cfg.getGroup || !groupKey) return;
+    var items = cfg.getItems() || [];
+    var q = String(state[cfg.searchStateKey] || '').trim().toLowerCase();
+    var targetKeys = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (cfg.getGroup(it) !== groupKey) continue;
+      if (q && !cfg.matches(it, q)) continue;
+      var keys = View.getItemKeys(cfg, it);
+      for (var k = 0; k < keys.length; k++) targetKeys.push(keys[k]);
+    }
+    if (!targetKeys.length) return;
+    var selected = state[cfg.selectedStateKey];
+    var allSelected = targetKeys.every(function (k) { return selected.has(k); });
+    for (var j = 0; j < targetKeys.length; j++) {
+      if (allSelected) selected.delete(targetKeys[j]);
+      else selected.add(targetKeys[j]);
+    }
+    ctrl.syncCheckboxesUI();
+    state.page = 1;
+    App.scheduleRecompute();
+  }
+
+  function setGroupFilterOnly(cfg, ctrl, groupKey) {
+    if (!cfg.groupFilterStateKey) return;
+    var nextKey = groupKey ? String(groupKey) : 'all';
+    if (state[cfg.groupFilterStateKey] === nextKey) return;
+    state[cfg.groupFilterStateKey] = nextKey;
+    state[cfg.focusStateKey] = -1;
+    ctrl.renderOptions();
+  }
+
+  function toggleSoloSelection(cfg, ctrl, key) {
+    if (!cfg.isValidSoloKey(key)) return;
+    var selected = state[cfg.selectedStateKey];
+    if (selected.size === 1 && selected.has(key)) ctrl.selectAll();
+    else state[cfg.selectedStateKey] = new Set([key]);
+    ctrl.syncCheckboxesUI();
+    state.page = 1;
+    App.scheduleRecompute();
+  }
+
+  function collectAllSelectableKeys(cfg, items) {
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      var keys = View.getItemKeys(cfg, items[i]);
+      for (var j = 0; j < keys.length; j++) out.push(keys[j]);
+    }
+    return out;
+  }
+
   function createMultiSelectController(cfg) {
     var rowSelector = '.dropdown-option[' + cfg.attrName + ']';
     function getListEl() { return dom[cfg.listDomKey]; }
+    function getGroupBarEl() { return cfg.groupBarDomKey ? dom[cfg.groupBarDomKey] : null; }
     function getItems() { return cfg.getItems() || []; }
     function getSelected() { return state[cfg.selectedStateKey]; }
     function getSummary() { return cfg.getSummary(getItems(), getSelected()); }
 
     function syncTriggerLabel() {
+      var items = getItems();
+      var selected = getSelected();
       var countEl = dom[cfg.countDomKey];
       var textEl = dom[cfg.textDomKey];
-      if (countEl) countEl.textContent = getSelected().size + '/' + getItems().length;
+      var selDisplay = cfg.countSelectedItems ? cfg.countSelectedItems(items, selected) : selected.size;
+      if (countEl) countEl.textContent = selDisplay + '/' + items.length;
       if (textEl) textEl.textContent = getSummary();
     }
-    function setFocus(idx, scrollInto, moveDomFocus) {
-      View.syncFocus(cfg, getListEl(), rowSelector, idx, scrollInto, moveDomFocus);
-    }
     function renderOptions() {
-      View.renderOptions(cfg, getListEl(), rowSelector, getItems(), getSelected());
+      View.renderOptions(cfg, getListEl(), rowSelector, getItems(), getSelected(), getGroupBarEl());
     }
     function syncCheckboxesUI() {
-      View.syncCheckboxes(cfg, getListEl(), rowSelector, getSelected());
+      View.syncCheckboxes(cfg, getListEl(), rowSelector, getSelected(), getItems(), getGroupBarEl());
       syncTriggerLabel();
     }
-    function selectAll() { state[cfg.selectedStateKey] = new Set(getItems().map(cfg.getKey)); }
-    function toggleSolo(key) {
-      if (!cfg.isValidSoloKey(key)) return;
-      var selected = getSelected();
-      if (selected.size === 1 && selected.has(key)) selectAll();
-      else state[cfg.selectedStateKey] = new Set([key]);
-      syncCheckboxesUI();
-      state.page = 1;
-      App.scheduleRecompute();
-    }
+    function selectAll() { state[cfg.selectedStateKey] = new Set(collectAllSelectableKeys(cfg, getItems())); }
     function scheduleSearch() {
       if (state[cfg.debounceTimerKey]) clearTimeout(state[cfg.debounceTimerKey]);
       state[cfg.debounceTimerKey] = setTimeout(function () {
@@ -179,10 +253,16 @@
       }, 120);
     }
     var ctrl = {
-      rowSelector: rowSelector, getListEl: getListEl, renderOptions: renderOptions, setFocus: setFocus,
+      rowSelector: rowSelector, getListEl: getListEl, getGroupBarEl: getGroupBarEl,
+      renderOptions: renderOptions,
+      setFocus: function (idx, scrollInto, moveDomFocus) { View.syncFocus(cfg, getListEl(), rowSelector, idx, scrollInto, moveDomFocus); },
       toggleOptionByRow: function (row, forced) { toggleMultiSelectOptionRow(cfg, ctrl, row, forced); },
+      toggleGroup: function (gk) { toggleGroupSelection(cfg, ctrl, gk); },
+      setGroupFilter: function (gk) { setGroupFilterOnly(cfg, ctrl, gk); },
       syncCheckboxesUI: syncCheckboxesUI, getSummary: getSummary, syncTriggerLabel: syncTriggerLabel,
-      selectAll: selectAll, toggleSolo: toggleSolo, scheduleSearch: scheduleSearch,
+      selectAll: selectAll,
+      toggleSolo: function (key) { toggleSoloSelection(cfg, ctrl, key); },
+      scheduleSearch: scheduleSearch,
       bind: function () { bindMultiSelectDom(cfg, ctrl); }
     };
     return ctrl;
@@ -228,9 +308,9 @@
     }
   });
 
-  var modelCtrl = createMultiSelectController({
+  var modelCtrlCfg = {
     popoverName: 'model',
-    attrName: 'data-model-idx',
+    attrName: 'data-model-family',
     wrapDomKey: 'modelFilterWrap',
     btnDomKey: 'modelFilterBtn',
     textDomKey: 'modelFilterText',
@@ -239,56 +319,45 @@
     selectAllDomKey: 'modelSelectAll',
     clearAllDomKey: 'modelClearAll',
     countDomKey: 'modelSelectedCount',
+    groupBarDomKey: 'modelGroupBar',
     listDomKey: 'modelCheckboxList',
     searchStateKey: 'modelSearch',
+    groupFilterStateKey: 'modelCategoryFilter',
     selectedStateKey: 'selectedModels',
     focusStateKey: 'modelFocusIdx',
     debounceTimerKey: 'modelSearchDebounceTimer',
     emptyText: '无匹配模型',
-    getItems: function () { return state.sortedModels; },
-    getKey: function (it) { return it.idx; },
-    parseKey: function (raw) {
-      var n = parseInt(raw, 10);
-      return isNaN(n) ? null : n;
-    },
+    groups: App.MODEL_CATEGORY_GROUPS,
+    getGroup: function (mod) { return App.getModelCategoryKey(mod.name); },
+    getItems: function () { return ModelGroups.getMergedItems(state.sortedModels); },
+    getKey: function (it) { return it.key; },
+    getKeys: function (it) { return it.keys; },
+    parseKey: function (raw) { return raw ? String(raw) : null; },
     isValidSoloKey: function (k) { return typeof k === 'number' && k >= 0; },
-    matches: function (m, q) { return m.name.toLowerCase().indexOf(q) !== -1; },
-    getDotColor: function (mod, sem) { return state.modelColorMap[mod.idx] || sem.accent; },
-    getTitle: function (mod) { return mod.name + '（全量 ' + App.fmtFull(mod.total) + ' Token）'; },
+    matches: function (m, q) { return ModelGroups.matches(m, q); },
+    getDotColor: function (mod, sem) { return state.modelColorMap[mod.primaryIdx] || sem.accent; },
+    getTitle: function (mod) { return ModelGroups.formatTitle(mod); },
     getMeta: function (mod) { return App.fmtCompact(mod.total); },
+    countSelectedItems: function (items, selected) { return ModelGroups.countAnySelected(items, selected); },
     getSummary: function (items, selected) {
-      var totalCount = items.length;
-      var selectedCount = selected.size;
-      if (totalCount === 0) return '暂无模型';
-      if (selectedCount === totalCount) return '全部模型 (' + totalCount + ')';
-      if (selectedCount === 0) return '未选择模型';
-      if (selectedCount === 1) {
-        var onlyIdx = Array.from(selected)[0];
-        return (state.raw && state.raw.models[onlyIdx]) || '已选 1 个模型';
-      }
-      return '已选 ' + selectedCount + ' / ' + totalCount + ' 个模型';
+      var exact = View.findExactSelectedGroup(modelCtrlCfg, items, selected);
+      return ModelGroups.formatSummary(items, selected, state.raw && state.raw.models, exact);
     }
-  });
+  };
+  var modelCtrl = createMultiSelectController(modelCtrlCfg);
 
-  App.createMultiSelectController = createMultiSelectController;
   App.renderWorkspaceOptions = workspaceCtrl.renderOptions;
-  App.setWorkspaceFocus = workspaceCtrl.setFocus;
-  App.toggleWorkspaceOptionByRow = workspaceCtrl.toggleOptionByRow;
-  App.syncWorkspaceCheckboxesUI = workspaceCtrl.syncCheckboxesUI;
   App.getWorkspaceFilterSummary = workspaceCtrl.getSummary;
   App.syncWorkspaceTriggerLabel = workspaceCtrl.syncTriggerLabel;
   App.selectAllWorkspaces = workspaceCtrl.selectAll;
   App.renderModelOptions = modelCtrl.renderOptions;
-  App.setModelFocus = modelCtrl.setFocus;
-  App.toggleModelOptionByRow = modelCtrl.toggleOptionByRow;
-  App.syncModelCheckboxesUI = modelCtrl.syncCheckboxesUI;
   App.getModelFilterSummary = modelCtrl.getSummary;
   App.syncModelTriggerLabel = modelCtrl.syncTriggerLabel;
   App.selectAllModels = modelCtrl.selectAll;
   App.toggleSoloModel = modelCtrl.toggleSolo;
+  App.setModelCategoryFilter = modelCtrl.setGroupFilter;
+  App.toggleModelCategory = modelCtrl.toggleGroup;
   App.toggleSoloWorkspace = workspaceCtrl.toggleSolo;
-  App.scheduleModelSearch = modelCtrl.scheduleSearch;
-  App.scheduleWorkspaceSearch = workspaceCtrl.scheduleSearch;
   App.bindModelDropdown = modelCtrl.bind;
   App.bindWorkspaceDropdown = workspaceCtrl.bind;
 })(typeof window !== 'undefined' ? window : globalThis);

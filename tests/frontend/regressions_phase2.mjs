@@ -120,67 +120,14 @@ test('[M10] Slow overview response preserves newer heatmap scope patch in server
   assert.equal(AgyApp.state.agg.heat[0][0], 777, 'newer 7d heatmap must not be overwritten by slower overview');
 });
 
-test('[M10] CSV export: debounce flush, null serverConvPage, concurrency lock, multiline row count & USD header dedup', async () => {
+test('[M10] CSV export removed cleanly while clipboard copyText remains functional', async () => {
   const ctx = createSandbox();
   const { AgyApp } = ctx;
-
-  // 1. Multiline RFC-4180 CSV row counting
-  const multilineCsv = '\uFEFF会话ID,标题\r\nc-1,"第一行\r\n第二行"\r\nc-2,"含引号 ""A""\n第三行"\r\n';
-  assert.equal(AgyApp.countCsvDataRows(multilineCsv), 2);
-
-  // 2. USD model summary CSV header has no duplicate '预估费用 (USD)'
-  const downloadedBlobs = [];
-  ctx.URL.createObjectURL = (blob) => {
-    downloadedBlobs.push(blob);
-    return 'blob:captured';
-  };
-  AgyApp.state.pricing.currency = 'USD';
-  AgyApp.state.agg = { reqCount: 10, totalTokens: 1000 };
-  AgyApp.state.filteredModelRows = [{
-    name: 'Gemini 4 Neon', requests: 10, input: 500, cache_read: 300, output: 200, total: 1000,
-    cacheRate: 37.5, avgPerReq: 100, speedP50: 40, speedWeighted: 42, speedP90: 60, speedSamples: 8,
-    costUsd: 0.0123, savedUsd: 0.0045
-  }];
-  AgyApp.exportModelSummaryCsv();
-  const modelCsvText = await downloadedBlobs[0].text();
-  const headerCols = modelCsvText.replace(/^\uFEFF/, '').split('\r\n')[0].split(',');
-  assert.equal(headerCols.filter((h) => h === '预估费用 (USD)').length, 1);
-  assert.ok(headerCols.includes('缓存已节省 (USD)'));
-
-  // 3. Server CSV export flushes pending search debounce, works when serverConvPage is null, and blocks concurrent clicks
-  AgyApp.state.dataMode = 'server';
-  AgyApp.state.tableTab = 'conv';
-  AgyApp.state.serverConvPage = null;
-  AgyApp.state.agg = { rootConvCount: 2, reqCount: 10, totalTokens: 1000 };
-  AgyApp.state.search = 'nebula';
-  AgyApp.scheduleTableSearch();
-  assert.notEqual(AgyApp.state.searchDebounceTimer, null);
-
-  const csvUrls = [];
-  let resolveCsvFetch = null;
-  ctx.fetch = (url) => {
-    if (String(url).startsWith('/api/export/conversations.csv')) {
-      csvUrls.push(url);
-      return new Promise((resolve) => { resolveCsvFetch = resolve; });
-    }
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, data_version: 'v1', page: 1, page_size: 10, total: 2, total_pages: 1, merged_subagents: 0, items: [] }) });
-  };
-
-  ctx.__toasts.length = 0;
-  AgyApp.exportFilteredCsv();
-  assert.equal(AgyApp.state.searchDebounceTimer, null, 'search debounce must flush before CSV export');
-  assert.equal(AgyApp.state.csvExporting, true);
-  assert.equal(csvUrls.length, 1);
-  assert.equal(new URLSearchParams(csvUrls[0].split('?')[1]).get('search'), 'nebula');
-
-  // Concurrent click must be ignored while csvExporting is true
-  AgyApp.exportFilteredCsv();
-  assert.equal(csvUrls.length, 1);
-
-  resolveCsvFetch({ ok: true, status: 200, text: async () => multilineCsv });
-  await new Promise((r) => setTimeout(r, 15));
-  assert.equal(AgyApp.state.csvExporting, false);
-  assert.ok(ctx.__toasts.some((t) => t.includes('已导出 2 个会话')));
+  assert.equal(AgyApp.exportFilteredCsv, undefined);
+  assert.equal(AgyApp.exportModelSummaryCsv, undefined);
+  assert.equal(AgyApp.exportToolSummaryCsv, undefined);
+  assert.equal(AgyApp.countCsvDataRows, undefined);
+  assert.equal(typeof AgyApp.copyText, 'function');
 });
 
 test('[L2] Pre-hydration local dirty edit survives server settings hydration & silent live sync preserves overrides', async () => {

@@ -3,99 +3,10 @@
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
 
-  function populateIntradayTrendData(res, agg, id) {
-    if (id.mode === 'rolling24h') {
-      res.title = '近 24 小时 Token 趋势';
-      res.sub = '近 24 小时按小时堆叠展示（' + id.rangeStr + '）';
-      res.cumSub = '近 24 小时累计 Token 曲线（' + id.rangeStr + '）';
-    } else if (id.mode === 'today' && id.bucketMin < 60) {
-      res.title = '今日 Token 趋势';
-      res.sub = '按每 ' + id.bucketMin + ' 分钟堆叠展示输入、缓存读取与输出（' + agg.singleDayDate + ' ' + id.rangeStr + '）';
-      res.cumSub = '按每 ' + id.bucketMin + ' 分钟累计 Token 曲线（' + agg.singleDayDate + ' ' + id.rangeStr + '）';
-    } else if (id.mode === 'today') {
-      res.title = '今日 Token 趋势';
-      res.sub = '按本地小时堆叠展示输入、缓存读取与输出（' + agg.singleDayDate + ' ' + id.rangeStr + '）';
-      res.cumSub = '按本地小时累计 Token 曲线（' + agg.singleDayDate + ' ' + id.rangeStr + '）';
-    } else {
-      res.title = '每小时 Token 趋势';
-      res.sub = '按本地小时堆叠展示输入、缓存读取与输出（' + (agg.singleDayDate || '单日') + '）';
-      res.cumSub = '按本地小时累计 Token 曲线（' + (agg.singleDayDate || '单日') + '）';
-    }
-    if (agg.reqCount === 0) return res;
-
-    res.labels = id.labels.slice();
-    res.tooltipLabels = id.tooltipLabels !== id.labels ? id.tooltipLabels.slice() : null;
-    var runIntra = 0;
-    for (var si = 0; si < id.slots.length; si++) {
-      var sVal = id.slots[si];
-      res.input.push(sVal.input);
-      res.cache.push(sVal.cache_read);
-      res.output.push(sVal.output);
-      runIntra += sVal.input + sVal.cache_read + sVal.output;
-      res.cumTotal.push(runIntra);
-    }
-    return res;
-  }
-
-  function populateWeeklyTrendData(res, agg, axisStart, axisEnd, spanDays, crossYear) {
-    res.title = '每周 Token 趋势';
-    res.sub = '跨度 ' + spanDays + ' 天，自动按自然周聚合';
-    res.cumSub = '跨度 ' + spanDays + ' 天，按自然周累计 Token 曲线';
-    var weekMap = new Map();
-    agg.dailyMap.forEach(function (day, dayKey) {
-      var wk = App.getMondayKey(dayKey);
-      var cur = weekMap.get(wk);
-      if (!cur) { cur = { input: 0, cache_read: 0, output: 0 }; weekMap.set(wk, cur); }
-      cur.input += day.input;
-      cur.cache_read += day.cache_read;
-      cur.output += day.output;
-    });
-    var weeks = App.buildWeekKeys(axisStart, axisEnd);
-    var runWk = 0;
-    for (var w = 0; w < weeks.length; w++) {
-      var wv = weekMap.get(weeks[w]);
-      var wi = wv ? wv.input : 0;
-      var wc = wv ? wv.cache_read : 0;
-      var wo = wv ? wv.output : 0;
-      res.labels.push((crossYear ? weeks[w] : weeks[w].slice(5)) + ' 周');
-      res.input.push(wi);
-      res.cache.push(wc);
-      res.output.push(wo);
-      runWk += wi + wc + wo;
-      res.cumTotal.push(runWk);
-    }
-    return res;
-  }
-
-  function populateMultiDayTrendData(res, agg, keys) {
-    var axisStart = keys[0];
-    var axisEnd = keys[keys.length - 1];
-    var spanDays = App.diffNaturalDays(axisStart, axisEnd);
-    var crossYear = axisStart.slice(0, 4) !== axisEnd.slice(0, 4);
-    if (spanDays > 120) return populateWeeklyTrendData(res, agg, axisStart, axisEnd, spanDays, crossYear);
-
-    res.sub = '按本地自然日堆叠展示输入、缓存读取与输出（共 ' + keys.length + ' 天）';
-    res.cumSub = '按本地自然日累计 Token 曲线（共 ' + keys.length + ' 天）';
-    var runDay = 0;
-    for (var i = 0; i < keys.length; i++) {
-      var dv = agg.dailyMap.get(keys[i]);
-      var di = dv ? dv.input : 0;
-      var dc = dv ? dv.cache_read : 0;
-      var doOut = dv ? dv.output : 0;
-      res.labels.push(crossYear ? keys[i] : keys[i].slice(5));
-      res.input.push(di);
-      res.cache.push(dc);
-      res.output.push(doOut);
-      runDay += di + dc + doOut;
-      res.cumTotal.push(runDay);
-    }
-    return res;
-  }
-
   function getTrendData(agg) {
-    var d = agg.derived;
-    if (d.trend) return d.trend;
-    var res = {
+    var d = agg && agg.derived;
+    if (d && d.trend) return d.trend;
+    var empty = {
       title: '每日 Token 趋势',
       sub: '按本地自然日堆叠展示输入、缓存读取与输出',
       cumSub: '按本地自然日累计 Token 曲线',
@@ -106,16 +17,8 @@
       output: [],
       cumTotal: []
     };
-    if (agg.intraday) {
-      d.trend = populateIntradayTrendData(res, agg, agg.intraday);
-      return d.trend;
-    }
-    if (!agg.dailyKeys.length) {
-      d.trend = res;
-      return res;
-    }
-    d.trend = populateMultiDayTrendData(res, agg, agg.dailyKeys);
-    return d.trend;
+    if (d) d.trend = empty;
+    return empty;
   }
 
   function getDonutBaseItems(agg) {
@@ -159,38 +62,16 @@
     return d.donut;
   }
 
-  function formatShareShort(part, total) {
-    if (!total || !(part > 0)) return '0.0%';
-    var p = (part / total) * 100;
-    return p < 0.1 ? '<0.1%' : p.toFixed(1) + '%';
-  }
-
   function getWorkspaceItems(agg) {
-    var d = agg.derived;
-    if (d.wsItems) return d.wsItems;
-    var fmtCompact = App.fmtCompact;
-    var fmtFull = App.fmtFull;
-    var grand = agg.totalTokens;
-    d.wsItems = Array.from(agg.wsMap.entries())
-      .map(function (entry) {
-        return {
-          key: entry[0],
-          name: entry[0],
-          path: entry[1].path || '',
-          value: entry[1].total,
-          requests: entry[1].requests,
-          convs: entry[1].rootSet.size,
-          share: formatShareShort(entry[1].total, grand),
-          sub: fmtCompact(entry[1].requests) + ' 次 · ' + fmtFull(entry[1].rootSet.size) + ' 会话'
-        };
-      })
-      .filter(function (item) { return item.value > 0; })
-      .sort(function (a, b) { return b.value - a.value; });
-    return d.wsItems;
+    var d = agg && agg.derived;
+    if (d && Array.isArray(d.wsItems)) return d.wsItems;
+    if (d) d.wsItems = [];
+    return [];
   }
 
   function buildHeatPeriodsSummary(hrSums, total) {
     var HEAT_PERIODS = App.HEAT_PERIODS;
+    var fmtShare = App.formatSharePctShort;
     var bestIdx = 0;
     var bestVal = -1;
     var periods = [];
@@ -207,7 +88,7 @@
         range: p.range,
         val: sum,
         pctNum: total > 0 ? (sum / total) * 100 : 0,
-        share: formatShareShort(sum, total),
+        share: fmtShare(sum, total),
         isDom: false
       });
     }
@@ -268,7 +149,6 @@
 
   App.getTrendData = getTrendData;
   App.getDonutBaseItems = getDonutBaseItems;
-  App.formatShareShort = formatShareShort;
   App.getWorkspaceItems = getWorkspaceItems;
   App.getHeatmapInsights = getHeatmapInsights;
 })(typeof window !== 'undefined' ? window : globalThis);

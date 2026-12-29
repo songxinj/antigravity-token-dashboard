@@ -17,17 +17,25 @@
   function resetServerOverviewLoading() { overviewInFlight = false; }
   function getLastServerRefreshPromise() { return lastRefreshPromise; }
 
+  var MAX_MODEL_IDX = 100000;
+
   function buildServerModelsArray(modelsMeta) {
     var maxIdx = -1;
     for (var i = 0; i < modelsMeta.length; i++) {
-      var mi = Number(modelsMeta[i].idx);
-      if (isFinite(mi) && mi > maxIdx) maxIdx = mi;
+      var item = modelsMeta[i];
+      if (!item || typeof item !== 'object') continue;
+      var mi = Number(item.idx);
+      if (Number.isInteger(mi) && mi >= 0 && mi < MAX_MODEL_IDX && mi > maxIdx) maxIdx = mi;
     }
     var modelsArr = new Array(maxIdx + 1);
     for (var j = 0; j < modelsArr.length; j++) modelsArr[j] = 'unknown';
     for (var k = 0; k < modelsMeta.length; k++) {
-      var mIdx = Number(modelsMeta[k].idx);
-      if (isFinite(mIdx) && mIdx >= 0) modelsArr[mIdx] = String(modelsMeta[k].name || 'unknown');
+      var itemK = modelsMeta[k];
+      if (!itemK || typeof itemK !== 'object') continue;
+      var mIdx = Number(itemK.idx);
+      if (Number.isInteger(mIdx) && mIdx >= 0 && mIdx <= maxIdx) {
+        modelsArr[mIdx] = String(itemK.name || 'unknown');
+      }
     }
     return modelsArr;
   }
@@ -67,11 +75,15 @@
     state.globalMaxDate = (isFinite(maxTs) && maxTs > 0) ? toLocalDateStr(new Date(maxTs * 1000)) : '';
 
     state.sortedModels = meta.models
+      .filter(function (m) {
+        return m && typeof m === 'object' && Number.isInteger(Number(m.idx)) && Number(m.idx) >= 0 && Number(m.idx) < MAX_MODEL_IDX;
+      })
       .map(function (m) { return { idx: Number(m.idx), name: String(m.name || 'unknown'), total: Number(m.total) || 0 }; })
       .sort(function (a, b) { return b.total - a.total || compareText(a.name, b.name); });
     App.rebuildModelColorMap();
 
     state.workspaces = meta.workspaces
+      .filter(function (w) { return w && typeof w === 'object'; })
       .map(function (w) {
         return {
           name: String(w.name || App.NO_WS), total: Number(w.total) || 0,
@@ -89,13 +101,17 @@
     if (typeof App.syncModelTriggerLabel === 'function') App.syncModelTriggerLabel();
   }
 
-  function loadServerMeta(meta, preserveFilter) {
+  function loadServerMeta(meta, preserveFilter, opts) {
     if (!meta || meta.ok !== true || !Array.isArray(meta.models) || !Array.isArray(meta.workspaces)) return false;
     var modelsArr = buildServerModelsArray(meta.models);
+    var prevVersion = String(state.dataVersion || '');
+    var nextVersion = String(meta.data_version || '');
     state.dataMode = 'server';
     state.serverMeta = meta;
-    state.dataVersion = String(meta.data_version || '');
-    if (typeof App.resetVersionDriftGuard === 'function') App.resetVersionDriftGuard();
+    state.dataVersion = nextVersion;
+    if (!(opts && opts.keepVersionGuard) && nextVersion !== prevVersion && typeof App.resetVersionDriftGuard === 'function') {
+      App.resetVersionDriftGuard();
+    }
     state.serverConvPage = null;
 
     var metaSyncMs = App.extractLastSyncMs ? App.extractLastSyncMs(meta) : null;
@@ -109,8 +125,8 @@
     App.syncTableTabUI();
     App.updateHeaderMeta('');
 
-    dom.emptyState.hidden = true;
-    dom.dashboardContent.hidden = false;
+    if (dom.emptyState) dom.emptyState.hidden = true;
+    if (dom.dashboardContent) dom.dashboardContent.hidden = false;
     App.syncQuickNavVisibility();
     refreshServerDashboard();
     if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
@@ -191,6 +207,12 @@
       renderAdaptedServerOverview(nextAgg);
     }, function (err) {
       if (myOvGen === overviewReqGen) overviewInFlight = false;
+      if (myFilterGen === filterGen && state.agg && latestHeatmapPatch &&
+          latestHeatmapPatch.filterGen === myFilterGen &&
+          latestHeatmapPatch.scope === (state.heatmapScope || 'all')) {
+        applyHeatmapPatchToAgg(state.agg, latestHeatmapPatch);
+        if (typeof App.renderHeatmapCard === 'function') App.renderHeatmapCard(state.agg);
+      }
       if (App.isAbortError && App.isAbortError(err)) return;
       App.showToast('加载概览数据失败：' + ((err && err.message) || '网络错误'), true);
     });
@@ -210,14 +232,19 @@
     var myHmGen = ++heatmapReqGen;
     var fetcher = typeof App.ApiClient.fetchHeatmap === 'function' ? App.ApiClient.fetchHeatmap : App.ApiClient.fetchOverview;
 
-    return fetcher({ nowTs: Math.floor(Date.now() / 1000), heatmapScope: reqScope }).then(function (ov) {
+    return fetcher({ nowTs: Math.floor(Date.now() / 1000), heatmapScope: reqScope }).then(function (resp) {
       if (myFilterGen !== filterGen || myHmGen !== heatmapReqGen) return;
       if ((state.heatmapScope || 'all') !== reqScope) return;
-      if (App.checkServerDataVersion && App.checkServerDataVersion(ov)) return;
-      var adapted = App.adaptServerOverviewToAgg(ov);
+      if (App.checkServerDataVersion && App.checkServerDataVersion(resp)) return;
+      var hmAdapted = typeof App.adaptServerHeatmapResponse === 'function'
+        ? App.adaptServerHeatmapResponse(resp)
+        : (function () {
+          var full = App.adaptServerOverviewToAgg(resp);
+          return { heat: full.heat, heatmap: full.heatmap, heatInsights: full.derived ? full.derived.heatInsights : null };
+        })();
       var patch = {
-        filterGen: myFilterGen, scope: reqScope, heat: adapted.heat, heatmap: adapted.heatmap,
-        heatInsights: adapted.derived ? adapted.derived.heatInsights : null
+        filterGen: myFilterGen, scope: reqScope, heat: hmAdapted.heat, heatmap: hmAdapted.heatmap,
+        heatInsights: hmAdapted.heatInsights
       };
       latestHeatmapPatch = patch;
       if (state.agg && !overviewInFlight) {

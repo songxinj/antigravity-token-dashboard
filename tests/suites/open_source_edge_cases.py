@@ -27,7 +27,7 @@ from collector.ingest import discovery as cdisc
 from collector.ingest import uris as curis
 from collector.queries import conversations as qconvs
 from collector.queries import time_math as qtime
-from collector.query import export_conversations_csv, parse_query_params, query_conversations
+from collector.query import parse_query_params, query_conversations
 from server_core import win_terminal as wt
 from server_core.pricing import http_client as hc
 from tests.helpers import ROOT_DIR
@@ -225,7 +225,7 @@ class OpenSourceEdgeCaseTests(unittest.TestCase):
                 sqlite_io.close_sqlite_quietly(conn)
             self.assertFalse(os.path.exists(str(staged_dir)))
 
-    def test_sqlite_pre_3_25_windowless_queries_and_csv_parity(self) -> None:
+    def test_sqlite_pre_3_25_windowless_queries_parity(self) -> None:
         """SQLite < 3.25 fallback executes zero OVER/MATERIALIZED SQL and matches modern results 100%."""
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / DB_FILENAME
@@ -236,6 +236,7 @@ class OpenSourceEdgeCaseTests(unittest.TestCase):
                 {"preset": ["all"], "sort": ["total"], "page": ["1"], "page_size": ["2"], "tz_offset": ["-480"]},
                 {"preset": ["all"], "sort": ["main_model"], "dir": ["asc"], "tz_offset": ["-480"]},
                 {"preset": ["all"], "search": ["root"], "sort": ["speed"], "page": ["99"], "tz_offset": ["-480"]},
+                {"preset": ["all"], "sort": ["ttft"], "dir": ["asc"], "tz_offset": ["-480"]},
             ]
             for qs in cases:
                 params = parse_query_params(qs, now_ts_override=now_ts)
@@ -244,7 +245,6 @@ class OpenSourceEdgeCaseTests(unittest.TestCase):
                     mock.patch.object(qconvs, "_MATERIALIZED_HINT", "MATERIALIZED "),
                 ):
                     expected_page = query_conversations(db_path, params)
-                    expected_csv, _ = export_conversations_csv(db_path, params)
 
                 traced_sql: list[str] = []
                 real_ro = sqlite_io.connect_dashboard_ro_with_retry
@@ -257,14 +257,11 @@ class OpenSourceEdgeCaseTests(unittest.TestCase):
                 with (
                     mock.patch.object(qconvs, "_HAS_WINDOW_FUNCS", False),
                     mock.patch.object(qconvs, "_MATERIALIZED_HINT", ""),
-                    mock.patch("collector.queries.conversations.connect_dashboard_ro_with_retry", side_effect=tracing_ro),
-                    mock.patch("collector.queries.csv_export.connect_dashboard_ro_with_retry", side_effect=tracing_ro),
+                    mock.patch("collector.queries.db_snapshot.connect_dashboard_ro_with_retry", side_effect=tracing_ro),
                 ):
                     actual_page = query_conversations(db_path, params)
-                    actual_csv, _ = export_conversations_csv(db_path, params)
 
                 self.assertEqual(actual_page, expected_page, msg=repr(qs))
-                self.assertEqual(actual_csv, expected_csv, msg=repr(qs))
                 for stmt in traced_sql:
                     self.assertNotIn("OVER(", stmt.upper().replace(" ", ""))
                     self.assertNotIn("MATERIALIZED", stmt.upper())
@@ -375,39 +372,46 @@ class OpenSourceEdgeCaseTests(unittest.TestCase):
 
 class LauncherSecondRunEmptyStateTests(ServerHttpBase):
     def test_second_run_missing_default_root_exits_0_while_custom_root_exits_1(self) -> None:
-        """Running refresh.sh / sync snippet on an already-running empty-mode server exits 0 (not 1)."""
+        """Shared launcher_probe --sync exits 0 on empty-mode default root, 1 on custom root, no traceback on down port."""
         def missing_collect(**_kwargs: object) -> dict[str, object]:
             raise FileNotFoundError("未找到默认 Antigravity 数据目录")
 
         err_buf = io.StringIO()
         sh_text = (ROOT_DIR / "refresh.sh").read_text("ascii")
-        sh_sync_cmd = sh_text.split('"$PY_CMD" -B -c "', 1)[1].split('" "$PORT"', 1)[0]
         bat_text = (ROOT_DIR / "refresh.bat").read_text("ascii")
-        bat_sync_cmd = bat_text.split(':sync_retry_loop\nset /a SYNC_TRY+=1\n%PY_CMD% -B -c "', 1)[1].split('" "%PORT%"', 1)[0]
+        self.assertIn("-B -m server_core.launcher_probe --sync", sh_text)
+        self.assertIn("-B -m server_core.launcher_probe --sync", bat_text)
 
         with (
             mock.patch("server._get_run_collect", return_value=missing_collect),
             mock.patch("sys.stderr", err_buf),
         ):
-            for sync_one_liner in (sh_sync_cmd, bat_sync_cmd):
-                # 1. Default root (self.httpd.collect_root is None) -> 422 MISSING_DEFAULT_ROOT -> launcher exits 0
-                self.httpd.collect_root = None
-                r_def = subprocess.run(
-                    [sys.executable, "-B", "-c", sync_one_liner, str(self.port)],
-                    capture_output=True, text=True, encoding="utf-8", timeout=5,
-                )
-                self.assertEqual(r_def.returncode, 0, msg=r_def.stdout + r_def.stderr)
-                self.assertIn("empty mode", r_def.stdout)
-                self.assertNotIn("Traceback", err_buf.getvalue())
+            # 1. Default root (self.httpd.collect_root is None) -> 422 MISSING_DEFAULT_ROOT -> launcher exits 0
+            self.httpd.collect_root = None
+            r_def = subprocess.run(
+                [sys.executable, "-B", "-m", "server_core.launcher_probe", "--sync", str(self.port)],
+                cwd=str(ROOT_DIR), capture_output=True, text=True, encoding="utf-8", timeout=5,
+            )
+            self.assertEqual(r_def.returncode, 0, msg=r_def.stdout + r_def.stderr)
+            self.assertIn("empty mode", r_def.stdout)
+            self.assertNotIn("Traceback", err_buf.getvalue())
 
-                # 2. Explicit custom --root typo -> 422 MISSING_CUSTOM_ROOT -> launcher exits 1
-                self.httpd.collect_root = "/nonexistent/custom/root"
-                try:
-                    r_custom = subprocess.run(
-                        [sys.executable, "-B", "-c", sync_one_liner, str(self.port)],
-                        capture_output=True, text=True, encoding="utf-8", timeout=5,
-                    )
-                    self.assertEqual(r_custom.returncode, 1)
-                    self.assertIn("/api/sync HTTP 422", r_custom.stdout)
-                finally:
-                    self.httpd.collect_root = None
+            # 2. Explicit custom --root typo -> 422 MISSING_CUSTOM_ROOT -> launcher exits 1
+            self.httpd.collect_root = "/nonexistent/custom/root"
+            try:
+                r_custom = subprocess.run(
+                    [sys.executable, "-B", "-m", "server_core.launcher_probe", "--sync", str(self.port)],
+                    cwd=str(ROOT_DIR), capture_output=True, text=True, encoding="utf-8", timeout=5,
+                )
+                self.assertEqual(r_custom.returncode, 1)
+                self.assertIn("/api/sync HTTP 422", r_custom.stdout)
+            finally:
+                self.httpd.collect_root = None
+
+        # 3. Unreachable port exits cleanly with code 1 and NO Python traceback
+        r_down = subprocess.run(
+            [sys.executable, "-B", "-m", "server_core.launcher_probe", "--sync", "1"],
+            cwd=str(ROOT_DIR), capture_output=True, text=True, encoding="utf-8", timeout=5,
+        )
+        self.assertEqual(r_down.returncode, 1)
+        self.assertNotIn("Traceback", r_down.stdout + r_down.stderr)

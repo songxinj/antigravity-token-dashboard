@@ -18,6 +18,7 @@ from collector.core.sqlite_io import (
     is_transient_sqlite_error,
     replace_file_with_retry,
     run_sqlite_ro_with_retry,
+    sqlite_ro_snapshot,
 )
 
 
@@ -65,4 +66,5 @@ __all__ = [
     "is_transient_sqlite_error",
     "replace_file_with_retry",
     "run_sqlite_ro_with_retry",
+    "sqlite_ro_snapshot",
 ]

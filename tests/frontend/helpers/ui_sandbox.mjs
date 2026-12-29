@@ -99,19 +99,29 @@ export function createUISandbox({ scripts = null, nowRef = { value: 1000 }, incl
     'drawerSubSection', 'drawerSubCount', 'drawerSubList',
     'drawerModelSub', 'drawerModelBreakdown',
     'drawerChartCount', 'drawerRequestChart', 'drawerSpeedCount', 'drawerSpeedChart',
+    'drawerTtftSection', 'drawerTtftCount', 'drawerTtftChart',
     'convTableBody', 'tableEmptyMsg', 'paginationInfo', 'paginationControls',
     'tableCountBadge', 'tabConvCount', 'tabModelCount', 'tabToolCount',
     'sparkTotal', 'sparkRequests', 'sparkConversations', 'sparkCacheRate',
     'sparkInput', 'sparkCache', 'sparkOutput', 'sparkAvg',
-    'chartSpeedTrend', 'chartSpeedHist', 'chartSpeedModels', 'chartSpeedModels2',
-    'speedTrendTitle', 'speedTrendSub', 'speedModelsSub',
+    'chartSpeedTrend', 'chartSpeedHist', 'chartTtftTrend', 'chartTtftHist',
+    'chartSpeedModels', 'chartSpeedModels2',
+    'speedTrendTitle', 'speedTrendSub', 'ttftTrendTitle', 'ttftTrendSub',
+    'speedModelsTitle', 'speedModelsSub', 'speedModelsModeGroup',
+    'speedValTtftP50', 'speedSubTtftP50', 'speedValTtftP90', 'speedSubTtftP90',
+    'speedValTtftAvg', 'speedSubTtftAvg',
     'chartHeatmap', 'heatmapLayout', 'heatmapLegend', 'heatmapInsights',
     'chartModels', 'modelsSub',
-    'toolsSection', 'toolsBadge', 'toolsValCalls', 'toolsSubCalls',
-    'toolsValSuccess', 'toolsSubSuccess', 'toolsValDur', 'toolsSubDur',
-    'toolsValTokens', 'toolsSubTokens', 'toolsMixSub', 'toolsCatClearBtn',
-    'toolsCatGrid', 'toolsBoardTitle', 'toolsBoardSub', 'toolsBoard',
-    'toolsBoardFoot', 'toolsMoreBtn', 'toolsMoreText', 'toolsOpenTableBtn'
+    'toolsSection', 'toolsBadge', 'toolsMetricSwitch', 'toolsStats',
+    'toolsValCalls', 'toolsSubCalls', 'toolsValSuccess', 'toolsSubSuccess',
+    'toolsValDur', 'toolsSubDur', 'toolsValTokens', 'toolsSubTokens',
+    'toolsPanel', 'toolsMixSub', 'toolsCatClearBtn', 'toolsCatGrid',
+    'toolsBoardTitle', 'toolsBoardSub', 'toolsBoard',
+    'toolsBoardFoot', 'toolsMoreBtn', 'toolsMoreText', 'toolsOpenTableBtn',
+    'toolsEmpty', 'toolsEmptyTitle', 'toolsEmptyDesc', 'toolsEmptyDims',
+    'toolsEmptyActions', 'toolsEmptyAllTimeBtn', 'toolsEmptyResetScopeBtn',
+    'quotaStrip', 'quotaStatusNote', 'quotaSummaryPills', 'quotaUpdatedAt',
+    'quotaRefreshBtn', 'quotaCollapseBtn', 'quotaBody', 'quotaGroups'
   ];
   for (const id of extraDomIds) App.dom[id] = getEl(id);
   App.dom.sortHeaders = App.dom.sortHeaders || [];
@@ -122,10 +132,13 @@ export function createUISandbox({ scripts = null, nowRef = { value: 1000 }, incl
   speedModelsGrid.appendChild(App.dom.chartSpeedModels2);
   App.dom.chartSpeedModels.clientWidth = 480;
   App.dom.chartSpeedModels2.clientWidth = 480;
+  App.dom.chartTtftTrend.clientWidth = 480;
+  App.dom.chartTtftHist.clientWidth = 480;
   App.dom.heatmapLayout.clientWidth = 1040;
   App.dom.chartHeatmap.clientWidth = 680;
   App.dom.drawerRequestChart.clientWidth = 520;
   App.dom.drawerSpeedChart.clientWidth = 520;
+  App.dom.drawerTtftChart.clientWidth = 520;
 
   return { ctx, App, Charts: ctx.Charts, getEl, createMockElement };
 }

@@ -56,12 +56,13 @@ test('ApiClient (#118): query serialization (tz_offset, models=none, repeated wo
   assert.equal(qConvs.get('page'), '2');
   assert.equal(qConvs.get('page_size'), '10');
   assert.equal(Api.mapSortKeyToApi('mainModel'), 'main_model');
+  assert.equal(Api.mapSortKeyToApi('avgTtft'), 'ttft');
 
   const detailUrl = Api.buildConversationDetailUrl('conv/123', false, { tzOffset: -480, nowTs: 1795788000 });
   assert.ok(detailUrl.startsWith('/api/conversations/conv%2F123?'));
   assert.equal(new URLSearchParams(detailUrl.split('?')[1]).get('rollup'), '0');
-  const csvUrl = Api.buildExportConversationsCsvUrl({ tzOffset: -480, nowTs: 1795788000 });
-  assert.ok(csvUrl.startsWith('/api/export/conversations.csv?'));
+  assert.equal(Api.buildExportConversationsCsvUrl, undefined, 'CSV export URL builder must be removed');
+  assert.equal(Api.fetchExportCsv, undefined, 'CSV export fetcher must be removed');
 
   const signals = [];
   ctx.fetch = (url, opts) => new Promise((resolve, reject) => {
@@ -234,8 +235,7 @@ test('ApiClient (P0/P1): DST tz param, time-invariant now_ts omission, 60s quant
 
   for (const url of [
     Api.buildConversationsUrl({ tz: 'Asia/Shanghai', tzOffset: -480, nowTs: 1795788037 }),
-    Api.buildConversationDetailUrl('conv-1', true, { tz: 'Asia/Shanghai', tzOffset: -480, nowTs: 1795788037 }),
-    Api.buildExportConversationsCsvUrl({ tz: 'Asia/Shanghai', tzOffset: -480, nowTs: 1795788037 })
+    Api.buildConversationDetailUrl('conv-1', true, { tz: 'Asia/Shanghai', tzOffset: -480, nowTs: 1795788037 })
   ]) {
     const q = new URLSearchParams(url.split('?')[1]);
     assert.equal(q.has('now_ts'), false, `expected no now_ts on ${url}`);
@@ -326,4 +326,45 @@ test('ApiClient (P0): .catch() captures res.json() AbortError and keeps timeout 
     timeoutErr = e;
   }
   assert.ok(timeoutErr && timeoutErr.isTimeout === true, 'stalled res.json() must trigger timeout');
+});
+
+test('Audit contracts: lightweight /api/heatmap adapter, CSV export removal & clipboard helper preservation', async () => {
+  const ctx = createSandbox();
+  const { AgyApp } = ctx;
+  const Api = AgyApp.ApiClient;
+
+  AgyApp.state.sortedModels = [{ idx: 0, name: 'M0', total: 100 }];
+  AgyApp.state.workspaces = [{ name: 'ws', total: 100, convCount: 1 }];
+  AgyApp.state.selectedModels = new Set([0]);
+  AgyApp.state.selectedWorkspaces = new Set(['ws']);
+
+  const hmUrl = Api.buildHeatmapUrl({ preset: 'today', heatmapScope: '7d', tzOffset: -480, nowTs: 1795788000 });
+  assert.ok(hmUrl.startsWith('/api/heatmap?'), 'buildHeatmapUrl must target /api/heatmap');
+  assert.equal(new URLSearchParams(hmUrl.split('?')[1]).get('heatmap_scope'), '7d');
+
+  // adaptServerHeatmapResponse handles minimal /api/heatmap payload without kpi/trend
+  const mat = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  mat[3][15] = 420;
+  const hmPatch = AgyApp.adaptServerHeatmapResponse({
+    ok: true,
+    data_version: 'v1',
+    heatmap: { scope: '30d', matrix: mat, active_days: 12, total: 420, max_val: 420 }
+  });
+  assert.equal(hmPatch.heatmap.scope, '30d');
+  assert.equal(hmPatch.heatmap.activeDays, 12);
+  assert.equal(hmPatch.heat[3][15], 420);
+
+  // CSV export APIs removed while clipboard helper copyText remains intact
+  assert.equal(AgyApp.exportFilteredCsv, undefined);
+  assert.equal(AgyApp.exportModelSummaryCsv, undefined);
+  assert.equal(AgyApp.exportToolSummaryCsv, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(AgyApp.state, 'csvExporting'), false);
+  assert.equal(typeof AgyApp.copyText, 'function');
+  let copiedVal = '';
+  ctx.navigator = { clipboard: { writeText: async (v) => { copiedVal = v; } } };
+  const fakeCopyBtn = ctx.__noopEl('button');
+  AgyApp.copyText('conv-copy-1', fakeCopyBtn);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(copiedVal, 'conv-copy-1');
+  assert.equal(fakeCopyBtn.textContent, '已复制 ✓');
 });

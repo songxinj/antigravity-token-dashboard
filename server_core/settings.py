@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import shutil
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from server_core.atomic_io import replace_atomic as _replace_atomic, write_text_atomic
+from server_core.cache import read_file_bytes_with_retry
 
 SETTINGS_FILENAME = "settings.json"
 MAX_MODEL_ENTRIES = 200
@@ -132,6 +134,8 @@ def _sanitize_ui(raw: Any) -> dict[str, Any]:
     auto_sec = raw.get("autoSyncSec")
     if isinstance(auto_sec, int) and not isinstance(auto_sec, bool) and auto_sec in ALLOWED_AUTO_SYNC_SECS:
         out["autoSyncSec"] = auto_sec
+    if isinstance(raw.get("quotaCollapsed"), bool):
+        out["quotaCollapsed"] = raw["quotaCollapsed"]
     return out
 
 
@@ -151,20 +155,6 @@ def sanitize_settings_payload(raw: Any) -> dict[str, Any]:
     return result
 
 
-def _replace_atomic(src: Path, dst: Path, max_attempts: int = 6) -> None:
-    delay = 0.03
-    for attempt in range(max_attempts):
-        try:
-            os.replace(src, dst)
-            return
-        except OSError as exc:
-            is_transient = isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in (5, 32, 33)
-            if not is_transient or attempt >= max_attempts - 1:
-                raise
-            time.sleep(delay)
-            delay = min(delay * 1.5, 0.3)
-
-
 def _backup_corrupt_settings(target: Path) -> None:
     backup = target.with_name(f"{target.name}.corrupt.{int(time.time())}.bak")
     try:
@@ -174,12 +164,18 @@ def _backup_corrupt_settings(target: Path) -> None:
         _log_settings_warning(f"备份损坏配置文件失败 ({target.name}): {exc}")
 
 
-def _load_existing_locked(target: Path, *, backup_on_corrupt: bool) -> tuple[bool, dict[str, Any]]:
-    if not target.is_file():
-        return False, {}
+def _load_existing_locked(
+    target: Path,
+    *,
+    backup_on_corrupt: bool,
+    raise_on_io_error: bool = False,
+) -> tuple[bool, dict[str, Any]]:
     try:
-        loaded = json.loads(target.read_text(encoding="utf-8"))
+        raw_text = read_file_bytes_with_retry(target).decode("utf-8-sig")
+        loaded = json.loads(raw_text)
         return True, sanitize_settings_payload(loaded)
+    except FileNotFoundError:
+        return False, {}
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         _log_settings_warning(f"读取 {target.name} 发现格式损坏，已回退默认配置: {exc}")
         if backup_on_corrupt:
@@ -187,6 +183,8 @@ def _load_existing_locked(target: Path, *, backup_on_corrupt: bool) -> tuple[boo
         return False, {}
     except OSError as exc:
         _log_settings_warning(f"读取 {target.name} 失败: {exc}")
+        if raise_on_io_error:
+            raise
         return False, {}
 
 
@@ -198,22 +196,7 @@ def read_settings(out_dir: Path) -> tuple[bool, dict[str, Any]]:
 
 
 def _write_settings_atomic(target: Path, encoded: str) -> None:
-    tmp = target.parent / f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(encoded)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        _replace_atomic(tmp, target)
-    finally:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
+    write_text_atomic(target, encoded, replace_fn=_replace_atomic)
 
 
 def save_settings(out_dir: Path, patch: dict[str, Any]) -> dict[str, Any]:
@@ -223,7 +206,7 @@ def save_settings(out_dir: Path, patch: dict[str, Any]) -> dict[str, Any]:
     target = (out_dir / SETTINGS_FILENAME).resolve()
 
     with _SETTINGS_LOCK:
-        _, existing = _load_existing_locked(target, backup_on_corrupt=True)
+        _, existing = _load_existing_locked(target, backup_on_corrupt=True, raise_on_io_error=True)
         merged: dict[str, Any] = dict(existing)
         for section in ("pricing", "ui"):
             if section in clean_patch:

@@ -73,6 +73,7 @@
     state.rolling24hEndSec = 0;
     state.selectedModels = new Set(state.sortedModels.map(function (m) { return m.idx; }));
     state.modelSearch = '';
+    state.modelCategoryFilter = 'all';
     App.selectAllWorkspaces();
     state.workspaceSearch = '';
     state.wsExpanded = false;
@@ -92,19 +93,14 @@
     }
 
     App.syncDateControlsUI();
-    populateFilterOptions();
+    // 弹窗已关闭，跳过隐藏下拉列表的 DOM 全量重建，仅同步触发器文案（展开时由 openPopover 按需渲染）
+    if (typeof App.syncWorkspaceTriggerLabel === 'function') App.syncWorkspaceTriggerLabel();
+    if (typeof App.syncModelTriggerLabel === 'function') App.syncModelTriggerLabel();
 
     if (shouldRender && state.raw) {
       if (typeof App.closeDrawer === 'function') App.closeDrawer();
       App.scheduleRecompute();
     }
-  }
-
-  function populateFilterOptions() {
-    App.renderWorkspaceOptions();
-    App.syncWorkspaceTriggerLabel();
-    App.renderModelOptions();
-    App.syncModelTriggerLabel();
   }
 
   function clampPopoverPosition(popoverEl) {
@@ -143,6 +139,9 @@
     if (except !== 'toolsInfo') closeSinglePopover(dom.toolsInfoPopover, dom.toolsInfoWrap, dom.toolsInfoBtn, 'is-open');
     if (except !== 'syncMenu') closeSinglePopover(dom.syncMenu, dom.syncSplitWrap, dom.syncMenuBtn, 'open');
     if (except !== 'autoSync') closeSinglePopover(dom.autoSyncMenu, dom.autoSyncWrap, dom.autoSyncBtn, 'open');
+    if (except !== 'quota' && state.quotaPopoverOpen && typeof App.setQuotaPopoverOpen === 'function') {
+      App.setQuotaPopoverOpen(false);
+    }
     if (!except) state.activePopover = null;
   }
 
@@ -255,10 +254,40 @@
     };
   }
 
+  function hasNarrowDateFilter() {
+    return Boolean(state && state.preset && state.preset !== 'all');
+  }
+
+  function hasNarrowScopeFilter() {
+    if (!state) return false;
+    var modelsNarrow = Array.isArray(state.sortedModels) && state.sortedModels.length > 0 &&
+      state.selectedModels && state.selectedModels.size < state.sortedModels.length;
+    var wsNarrow = Array.isArray(state.workspaces) && state.workspaces.length > 0 &&
+      state.selectedWorkspaces && state.selectedWorkspaces.size < state.workspaces.length;
+    return Boolean(modelsNarrow || wsNarrow);
+  }
+
+  function resetScopeFilters() {
+    if (!state || !state.raw) return;
+    closeAllPopovers(null);
+    if (typeof App.selectAllModels === 'function') App.selectAllModels();
+    if (typeof App.selectAllWorkspaces === 'function') App.selectAllWorkspaces();
+    state.modelSearch = '';
+    state.modelCategoryFilter = 'all';
+    state.workspaceSearch = '';
+    if (dom.modelSearchInput) dom.modelSearchInput.value = '';
+    if (dom.workspaceSearchInput) dom.workspaceSearchInput.value = '';
+    if (typeof App.syncModelTriggerLabel === 'function') App.syncModelTriggerLabel();
+    if (typeof App.syncWorkspaceTriggerLabel === 'function') App.syncWorkspaceTriggerLabel();
+    state.page = 1;
+    if (typeof App.scheduleRecompute === 'function') App.scheduleRecompute();
+  }
+
   App.applyPreservedFilter = applyPreservedFilter;
   App.resetFiltersToDefault = resetFiltersToDefault;
-  App.populateFilterOptions = populateFilterOptions;
-  App.clampPopoverPosition = clampPopoverPosition;
+  App.hasNarrowDateFilter = hasNarrowDateFilter;
+  App.hasNarrowScopeFilter = hasNarrowScopeFilter;
+  App.resetScopeFilters = resetScopeFilters;
   App.closeAllPopovers = closeAllPopovers;
   App.openPopover = openPopover;
   App.captureFilterSnapshot = captureFilterSnapshot;

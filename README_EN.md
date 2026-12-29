@@ -5,7 +5,7 @@
 **Zero-dependency, offline-first local analytics dashboard for Antigravity (IDE & CLI)**
 
 Ever wondered how many tokens you've burned in Antigravity, how much prompt caching saved you, or which workspace & subagent consumes the most quota?<br>
-Launch in 30 seconds — 100% read-only and local, your data never leaves your machine.
+Launch in 30 seconds and analyze usage and estimated costs on your machine.
 
 [简体中文](README.md) | English
 
@@ -30,7 +30,7 @@ Launch in 30 seconds — 100% read-only and local, your data never leaves your m
 ## Highlights
 
 - **Zero External Dependencies**: Powered strictly by the Python 3.9+ standard library (`sqlite3`, `http.server`) and vanilla HTML/CSS/SVG + modular JS — no `pip install`, no `npm install`, no build step.
-- **100% Local & Read-Only**: Reads native Antigravity databases in strict read-only mode (`?mode=ro`), binds exclusively to `127.0.0.1`, and starts completely offline by default with zero telemetry.
+- **Local, Read-Only Analytics**: The server listens on `127.0.0.1` and opens native Antigravity databases in read-only mode. Usage analysis works offline without the `agy` CLI.
 - **Accurate Native Billing & Subagent Rollups**: Decodes native `.db` `gen_metadata` Protobuf records across regular turns, context compactions, and browser subagents; automatically rolls up true subagents under their parent conversation while keeping human `@[Quote]` chats isolated.
 - **Fast Local SQLite Queries & Incremental Sync**: Powered by an in-place incremental SQLite3 index with millisecond on-demand aggregation, true SQL pagination, auto-sync, inline sync metadata, and cross-tab sync coordination.
 
@@ -54,10 +54,12 @@ Launch in 30 seconds — 100% read-only and local, your data never leaves your m
 
 ## Key Features
 
-- **Usage & Reference Cost Clarity**: Total tokens, request volume, cache hit ratio, and period-over-period (PoP) delta badges with intraday alignment; dual compact + exact numbers, USD/CNY toggle, cache-savings estimate, custom per-model pricing, and opt-in public price sync.
-- **Multi-Dimensional Visual Analytics**: Daily/hourly/cumulative trends, model breakdown donut, tool call analytics (count / tokens / duration / success rate), workspace leaderboard, weekday × hour activity heatmap, and P50/P90 throughput distribution.
-- **Conversation Drill-Down Drawer**: Inspect live context occupancy vs. `ctx_limit`, compaction counts & token overhead, main vs. subagent token split, subagent drill-downs, and per-request token/speed charts.
-- **Built for Daily Speed**: Seamless light/dark themes, flexible presets (`Today`, `24h`, `7d`, `30d`, `90d`, `All`, custom range), multi-select model & workspace filters, URL-persisted view state, keyboard shortcuts (`/` search, `r` sync, `[` / `]` preset cycling), **Conversations / Models / Tool Calls** tabs, and formula-injection-safe UTF-8 BOM CSV export.
+- **Account Quota**: The header shows remaining five-hour and weekly quotas by model group. Click the quota bar for precise percentages and reset countdowns, and press `Esc` to close it. Date, model, and workspace filters apply only to usage data.
+- **Usage & Costs**: Compact and exact token totals appear side by side and wrap on narrow screens. Blue means input, purple means cache reads, and pink means output across usage, trends, and costs. Compare periods, switch between USD and CNY, estimate cache savings, customize model prices, or sync public prices.
+- **Speed & Latency**: Output speed measures tokens per second, and time to first token (TTFT) measures the wait for the first text output. Overview cards, tables, and the detail drawer show median latency, P90, and valid sample counts. Hover over a heading for its definition or a chart for interval values, and click the output speed heading (输出速度) for detailed analysis.
+- **Multi-Dimensional Visual Analytics**: Daily/hourly/cumulative trends, model breakdown donut, tool call analytics (count / tokens / duration / success rate), workspace leaderboard, weekday × hour activity heatmap, and output speed & TTFT trends/distributions.
+- **Conversation Drill-Down Drawer**: Inspect live context occupancy vs. `ctx_limit`, compaction counts & token overhead, main vs. subagent token split, subagent drill-downs, and per-request token/speed/TTFT charts.
+- **Built for Daily Speed**: Seamless light/dark themes, flexible presets (`Today`, `24h`, `Yesterday`, `3d`, `7d`, `30d`, `90d`, `All`, custom range), grouped model-family & multi-select workspace filters, URL-persisted view state, keyboard shortcuts (`/` search, `r` sync, `[` / `]` preset cycling), and **Conversations / Models / Tool Calls** tabs with one-click conversation ID copy.
 
 ---
 
@@ -110,7 +112,7 @@ The launcher automatically detects whether the local server is already running:
 
 - **Strict Read-Only Access**: Native SQLite databases are opened with read-only URI mode (`?mode=ro`), and `transcript.jsonl` / Swarm metadata are read-only parsed. Source history is never modified.
 - **Loopback-Only & Hardened HTTP**: Server binds strictly to `127.0.0.1` with `Host` / `Origin` / `Sec-Fetch-Site` enforcement, `CSP`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and static path allowlisting.
-- **Offline by Default**: Zero outbound network calls on startup or analytics queries. Outbound requests happen only when you explicitly trigger public exchange rate / OpenRouter model pricing sync — with zero local data or credentials attached.
+- **Quota & Pricing Requests**: When the dashboard opens, the server can run `agy usage --json` locally, and the CLI may contact the provider using your signed-in account. Usage analytics still work if the CLI is missing. Manual or enabled automatic price sync fetches public exchange rates and model prices.
 - **Safe Sharing**: `data/` and `*.sqlite` are excluded via `.gitignore`. Never commit or share your local `data/` directory.
 
 ---
@@ -119,7 +121,7 @@ The launcher automatically detects whether the local server is already running:
 
 For Protobuf decoding rules, billing & subagent rollup semantics, local HTTP API endpoints, security boundaries, and full directory layout, see [**Architecture & API Documentation (docs/ARCHITECTURE.md)**](docs/ARCHITECTURE.md).
 
-All tests run with zero external dependencies (verified on Ubuntu & Windows via GitHub Actions):
+All tests run with zero external dependencies (verified on Ubuntu, Windows & macOS across Python 3.9 / 3.11 via GitHub Actions):
 
 ```bash
 # Python syntax check & unit tests

@@ -176,7 +176,8 @@ html[data-theme="dark"] .drawer-ctx-val.is-compacted {
 }
 
 .sub-ctx-pill,
-.sub-comp-pill {
+.sub-comp-pill,
+.sub-ttft-pill {
   display: inline-flex;
   align-items: center;
   padding: 0 5px;
@@ -211,6 +212,15 @@ html[data-theme="dark"] .drawer-ctx-val.is-compacted {
 
 html[data-theme="dark"] .sub-comp-pill {
   color: #ddd4ff;
+}
+
+.sub-ttft-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+html[data-theme="dark"] .sub-ttft-pill {
+  color: #d8ceff;
 }
 
 .sub-ctx-pill.is-compacted {

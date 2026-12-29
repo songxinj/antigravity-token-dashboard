@@ -209,15 +209,13 @@ def _parse_enum_and_bool_params(
     return preset, sort_key, direction, heatmap_scope, rollup
 
 
-def parse_query_params(
-    qs: dict[str, list[str]] | None,
+def _parse_time_and_tz(
+    params: dict[str, list[str]],
     *,
-    now_ts_override: int | None = None,
-    load_tz_fn: Any = None,
-    has_iana_fn: Any = None,
-) -> QueryParams:
-    """Parse and validate HTTP query parameters into a normalized QueryParams object."""
-    params = qs or {}
+    now_ts_override: int | None,
+    load_tz_fn: Any,
+    has_iana_fn: Any,
+) -> tuple[int, bool, str, int, int | None, int | None]:
     now_default = now_ts_override if now_ts_override is not None else int(time.time())
     now_default = max(MIN_QUERY_TS, min(MAX_QUERY_TS, int(now_default)))
     now_ts_explicit = _first_param(params, "now_ts") is not None
@@ -236,7 +234,21 @@ def parse_query_params(
     end = _parse_int_param(params, "end", min_val=MIN_QUERY_TS, max_val=MAX_QUERY_TS)
     if start is not None and end is not None and end <= start:
         raise QueryParamError("参数 end 必须晚于 start")
+    return now_ts, now_ts_explicit, tz_name, tz_offset, start, end
 
+
+def parse_query_params(
+    qs: dict[str, list[str]] | None,
+    *,
+    now_ts_override: int | None = None,
+    load_tz_fn: Any = None,
+    has_iana_fn: Any = None,
+) -> QueryParams:
+    """Parse and validate HTTP query parameters into a normalized QueryParams object."""
+    params = qs or {}
+    now_ts, now_ts_explicit, tz_name, tz_offset, start, end = _parse_time_and_tz(
+        params, now_ts_override=now_ts_override, load_tz_fn=load_tz_fn, has_iana_fn=has_iana_fn
+    )
     preset, sort_key, direction, heatmap_scope, rollup = _parse_enum_and_bool_params(params, start, end)
     page = _parse_int_param(params, "page", default=1, min_val=1, max_val=MAX_PAGE)
     page_size = _parse_int_param(params, "page_size", default=DEFAULT_PAGE_SIZE, min_val=1, max_val=MAX_PAGE_SIZE)
@@ -247,24 +259,95 @@ def parse_query_params(
         raise QueryParamError(f"search 参数长度不能超过 {MAX_SEARCH_LEN}")
 
     return QueryParams(
-        start=start,
-        end=end,
-        preset=preset,
-        tz_offset=tz_offset,
-        now_ts=now_ts,
-        models=_parse_models_param(params),
-        workspaces=_parse_workspaces_param(params),
-        exclude_workspaces=_parse_exclude_workspaces_param(params),
-        search=search,
-        sort=sort_key,
-        direction=direction,
-        page=page,
-        page_size=page_size,
-        rollup=rollup,
-        tz=tz_name,
-        now_ts_explicit=now_ts_explicit,
-        heatmap_scope=heatmap_scope,
+        start=start, end=end, preset=preset, tz_offset=tz_offset, now_ts=now_ts,
+        models=_parse_models_param(params), workspaces=_parse_workspaces_param(params),
+        exclude_workspaces=_parse_exclude_workspaces_param(params), search=search,
+        sort=sort_key, direction=direction, page=page, page_size=page_size,
+        rollup=rollup, tz=tz_name, now_ts_explicit=now_ts_explicit, heatmap_scope=heatmap_scope,
     )
+
+
+def _is_overview_today_dependent(
+    route_kind: str,
+    params: QueryParams,
+    bounds: Any,
+    today_str: str,
+) -> bool:
+    if route_kind != "overview":
+        return False
+    if params.heatmap_scope in ("7d", "30d"):
+        return True
+    if params.preset == "all" or bounds.is_rolling_24h:
+        return False
+    is_open_to_today = bounds.end_ts is None and bool(bounds.start_day) and bounds.start_day <= today_str
+    is_straddling_now = (
+        bounds.start_ts is not None
+        and bounds.end_ts is not None
+        and bounds.start_ts <= params.now_ts < bounds.end_ts - 1
+    )
+    return bounds.end_day == today_str or is_open_to_today or is_straddling_now
+
+
+def _build_heatmap_route_key_obj(
+    eff_params: QueryParams,
+    eff_bounds: Any,
+    *,
+    tz_key: str,
+    models_key: list[int] | None,
+    ws_key: list[str] | None,
+) -> dict[str, Any]:
+    hm_scope = eff_params.heatmap_scope
+    if hm_scope == "follow":
+        return {
+            "p": eff_params.preset, "s": eff_bounds.start_ts, "e": eff_bounds.end_ts,
+            "tz": tz_key, "m": models_key, "w": ws_key, "hs": "follow",
+        }
+    hm_bounds = _resolve_time_bounds(replace(eff_params, preset=hm_scope, start=None, end=None))
+    return {
+        "hs": hm_scope, "s": hm_bounds.start_ts, "e": hm_bounds.end_ts,
+        "tz": tz_key, "m": models_key, "w": ws_key,
+    }
+
+
+def _build_route_cache_key_obj(
+    route_kind: str,
+    eff_params: QueryParams,
+    eff_bounds: Any,
+    *,
+    tz_key: str,
+    models_key: list[int] | None,
+    ws_key: list[str] | None,
+    xws_key: list[str] | None,
+    is_overview_today_dep: bool,
+) -> dict[str, Any]:
+    xw_extra = {"xw": xws_key} if xws_key is not None else {}
+    if route_kind == "heatmap":
+        return {**_build_heatmap_route_key_obj(eff_params, eff_bounds, tz_key=tz_key, models_key=models_key, ws_key=ws_key), **xw_extra}
+    if route_kind == "overview":
+        key_obj: dict[str, Any] = {
+            "p": eff_params.preset, "s": eff_bounds.start_ts, "e": eff_bounds.end_ts,
+            "tz": tz_key, "m": models_key, "w": ws_key, **xw_extra,
+        }
+        if eff_params.heatmap_scope != "follow":
+            key_obj["hs"] = eff_params.heatmap_scope
+        if is_overview_today_dep:
+            key_obj["now"] = eff_params.now_ts
+        return key_obj
+    if route_kind == "convs":
+        return {
+            "s": eff_bounds.start_ts, "e": eff_bounds.end_ts, "m": models_key, "w": ws_key,
+            "q": eff_params.search, "sort": eff_params.sort, "dir": eff_params.direction,
+            "pg": eff_params.page, "ps": eff_params.page_size, **xw_extra,
+        }
+    if route_kind == "detail":
+        return {
+            "s": eff_bounds.start_ts, "e": eff_bounds.end_ts, "tz": tz_key,
+            "m": models_key, "w": ws_key, "r": eff_params.rollup, **xw_extra,
+        }
+    return {
+        "s": eff_bounds.start_ts, "e": eff_bounds.end_ts, "tz": tz_key, "m": models_key,
+        "w": ws_key, "q": eff_params.search, "sort": eff_params.sort, "dir": eff_params.direction, **xw_extra,
+    }
 
 
 def normalize_http_query_params(
@@ -278,71 +361,36 @@ def normalize_http_query_params(
     tz_info = _get_zoneinfo(params.tz)
     q_now = (params.now_ts // NOW_TS_CACHE_QUANTUM_SEC) * NOW_TS_CACHE_QUANTUM_SEC
     quantized_params = replace(params, now_ts=q_now)
-    key_bounds = _resolve_time_bounds(quantized_params)
+    q_bounds = _resolve_time_bounds(quantized_params)
     today_str = _local_day_str(q_now, params.tz_offset, tz_info)
 
-    is_hm_today_dep = route_kind == "overview" and params.heatmap_scope in ("7d", "30d")
-    is_open_to_today = (
-        key_bounds.end_ts is None and bool(key_bounds.start_day) and key_bounds.start_day <= today_str
-    )
-    is_overview_today_dep = (
-        route_kind == "overview"
-        and (
-            is_hm_today_dep
-            or (
-                params.preset != "all"
-                and not key_bounds.is_rolling_24h
-                and (key_bounds.end_day == today_str or is_open_to_today)
-            )
-        )
-    )
-
+    is_overview_today_dep = _is_overview_today_dependent(route_kind, params, q_bounds, today_str)
+    is_hm_today_dep = route_kind == "heatmap" and params.heatmap_scope in ("7d", "30d")
     is_auto_24h = params.preset == "24h" and params.start is None and params.end is None
+
+    # Resolve eff_params first so explicit now_ts never collides on quantized key_bounds / key_obj["now"].
     eff_params = (
         quantized_params
-        if (not params.now_ts_explicit and (is_auto_24h or is_overview_today_dep))
+        if (not params.now_ts_explicit and (is_auto_24h or is_overview_today_dep or is_hm_today_dep))
         else params
+    )
+    eff_bounds = q_bounds if eff_params is quantized_params else _resolve_time_bounds(eff_params)
+    eff_today_dep = (
+        is_overview_today_dep
+        if eff_params is quantized_params
+        else _is_overview_today_dependent(route_kind, eff_params, eff_bounds, _local_day_str(eff_params.now_ts, eff_params.tz_offset, tz_info))
     )
 
     tz_key = f"tz:{eff_params.tz}" if eff_params.tz else f"off:{eff_params.tz_offset}"
-    models_key = None if eff_params.models is None else sorted(eff_params.models)
-    ws_key = None if eff_params.workspaces is None else sorted(eff_params.workspaces)
-    xws_key = None if eff_params.exclude_workspaces is None else sorted(eff_params.exclude_workspaces)
-
-    key_obj: dict[str, Any]
-    if route_kind == "overview":
-        key_obj = {
-            "p": eff_params.preset, "s": key_bounds.start_ts, "e": key_bounds.end_ts,
-            "tz": tz_key, "m": models_key, "w": ws_key,
-        }
-        if xws_key is not None:
-            key_obj["xw"] = xws_key
-        if eff_params.heatmap_scope != "follow":
-            key_obj["hs"] = eff_params.heatmap_scope
-        if is_overview_today_dep:
-            key_obj["now"] = q_now
-    elif route_kind == "convs":
-        key_obj = {
-            "s": key_bounds.start_ts, "e": key_bounds.end_ts, "m": models_key, "w": ws_key,
-            "q": eff_params.search, "sort": eff_params.sort, "dir": eff_params.direction,
-            "pg": eff_params.page, "ps": eff_params.page_size,
-        }
-        if xws_key is not None:
-            key_obj["xw"] = xws_key
-    elif route_kind == "detail":
-        key_obj = {
-            "s": key_bounds.start_ts, "e": key_bounds.end_ts, "tz": tz_key,
-            "m": models_key, "w": ws_key, "r": eff_params.rollup,
-        }
-        if xws_key is not None:
-            key_obj["xw"] = xws_key
-    else:
-        key_obj = {
-            "s": key_bounds.start_ts, "e": key_bounds.end_ts, "tz": tz_key, "m": models_key,
-            "w": ws_key, "q": eff_params.search, "sort": eff_params.sort, "dir": eff_params.direction,
-        }
-        if xws_key is not None:
-            key_obj["xw"] = xws_key
-
+    key_obj = _build_route_cache_key_obj(
+        route_kind,
+        eff_params,
+        eff_bounds,
+        tz_key=tz_key,
+        models_key=None if eff_params.models is None else sorted(eff_params.models),
+        ws_key=None if eff_params.workspaces is None else sorted(eff_params.workspaces),
+        xws_key=None if eff_params.exclude_workspaces is None else sorted(eff_params.exclude_workspaces),
+        is_overview_today_dep=eff_today_dep,
+    )
     canon_key = json.dumps(key_obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     return eff_params, canon_key

@@ -79,7 +79,7 @@ def _make_conv_dict(
         "compactions": src.compactions if src is not None else 0,
     }
     m_lim = getattr(src, "model_ctx_limits", None)
-    if m_lim and len(m_lim) > 1:
+    if m_lim:
         obj["model_ctx_limits"] = dict(m_lim)
     return obj
 

@@ -5,6 +5,10 @@
 
   var activeHeatBand = null;
   var heatBandBound = false;
+  var HEATMAP_SIDEBAR_OFFSET_PX = 348; // 324px sidebar + 24px grid gap (heatmap.css)
+  var HEATMAP_STACK_BREAKPOINT_PX = 960; // matches nav-responsive.css @media (max-width: 960px)
+  var HEATMAP_BAND_SIZE_HOURS = 6;
+  var HEATMAP_BAND_COUNT = 4;
 
   // 每次重绘热力图侧栏时清空悬挂 DOM 引用，并移除 SVG 上的残留时段高亮属性
   function resetActiveHeatBand() {
@@ -15,31 +19,40 @@
     if (svg) svg.removeAttribute('data-active-band');
   }
 
+  function activateHeatBand(dom, band) {
+    if (!band || band === activeHeatBand) return;
+    activeHeatBand = band;
+    var svg = dom.chartHeatmap.querySelector('svg');
+    if (svg) svg.setAttribute('data-active-band', band.getAttribute('data-band-idx'));
+  }
+
+  function handleHeatBandLeave(dom, nextEl) {
+    if (!activeHeatBand) return;
+    if (nextEl && activeHeatBand.contains(nextEl)) return;
+    var nextBand = nextEl && typeof nextEl.closest === 'function' ? nextEl.closest('.heat-band[data-band-idx]') : null;
+    if (nextBand && dom.heatmapInsights.contains(nextBand)) {
+      activateHeatBand(dom, nextBand);
+      return;
+    }
+    resetActiveHeatBand();
+  }
+
   function bindHeatmapBandHover() {
     var dom = App.dom;
     if (heatBandBound || !dom || !dom.heatmapInsights || !dom.chartHeatmap) return;
     heatBandBound = true;
 
     dom.heatmapInsights.addEventListener('pointerover', function (e) {
-      var band = e.target.closest('.heat-band[data-band-idx]');
-      if (!band || band === activeHeatBand) return;
-      activeHeatBand = band;
-      var svg = dom.chartHeatmap.querySelector('svg');
-      if (svg) svg.setAttribute('data-active-band', band.getAttribute('data-band-idx'));
+      activateHeatBand(dom, e.target.closest('.heat-band[data-band-idx]'));
     });
-
     dom.heatmapInsights.addEventListener('pointerout', function (e) {
-      if (!activeHeatBand) return;
-      var next = e.relatedTarget;
-      if (next && activeHeatBand.contains(next)) return;
-      var nextBand = next && typeof next.closest === 'function' ? next.closest('.heat-band[data-band-idx]') : null;
-      if (nextBand && dom.heatmapInsights.contains(nextBand)) {
-        activeHeatBand = nextBand;
-        var svgNext = dom.chartHeatmap.querySelector('svg');
-        if (svgNext) svgNext.setAttribute('data-active-band', nextBand.getAttribute('data-band-idx'));
-        return;
-      }
-      resetActiveHeatBand();
+      handleHeatBandLeave(dom, e.relatedTarget);
+    });
+    dom.heatmapInsights.addEventListener('focusin', function (e) {
+      activateHeatBand(dom, e.target.closest('.heat-band[data-band-idx]'));
+    });
+    dom.heatmapInsights.addEventListener('focusout', function (e) {
+      handleHeatBandLeave(dom, e.relatedTarget);
     });
   }
 
@@ -111,7 +124,7 @@
       var pTitle = pr.name + ' ' + pr.range + '：' + fmtVal(pr.val) + ' ' + unit + '（' + fmtFull(pr.val) + '），占 ' + pr.share + ' · 悬停高亮左侧时段';
       var pBarW = pr.pctNum >= 0.8 ? pr.pctNum.toFixed(1) + '%' : '0%';
       html +=
-        '<div class="heat-band' + (pr.isDom ? ' is-dom' : '') + '" data-band-idx="' + pi + '" title="' + escapeHtml(pTitle) + '">' +
+        '<div class="heat-band' + (pr.isDom ? ' is-dom' : '') + '" data-band-idx="' + pi + '" tabindex="0" aria-label="' + escapeHtml(pTitle) + '" title="' + escapeHtml(pTitle) + '">' +
           '<span class="heat-band-lbl">' + escapeHtml(pr.name) + ' <span class="heat-band-rg tabular-nums">' + escapeHtml(pr.range) + '</span></span>' +
           '<span class="heat-band-track" aria-hidden="true"><span class="heat-band-fill" style="width:' + pBarW + '"></span></span>' +
           '<span class="heat-band-pct tabular-nums">' + escapeHtml(pr.share) + '</span>' +
@@ -173,6 +186,8 @@
       secondaryLabel: isReq ? 'Token 用量' : '请求次数',
       secondaryUnit: isReq ? 'Token' : '次',
       secondaryFormat: isReq ? C.fmt : reqFmt,
+      bandSize: HEATMAP_BAND_SIZE_HOURS,
+      bandCount: HEATMAP_BAND_COUNT,
       width: hmWidth || undefined
     };
     if (useSingleDay) {
@@ -217,7 +232,9 @@
     var hmWidth = baseW;
     if (baseW > 0 && wasEmpty !== !hasData) {
       var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1400;
-      if (vw > 960) hmWidth = hasData ? Math.max(320, baseW - 348) : (baseW + 348);
+      if (vw > HEATMAP_STACK_BREAKPOINT_PX) {
+        hmWidth = hasData ? Math.max(320, baseW - HEATMAP_SIDEBAR_OFFSET_PX) : (baseW + HEATMAP_SIDEBAR_OFFSET_PX);
+      }
     }
 
     syncHeatmapHeaderControls(dom, state, hmObj, scope, metric, isReq, useSingleDay, insights);
@@ -225,6 +242,23 @@
     renderHeatmapLegend(dom, C, hasData, insights, unit, fmtVal);
     renderHeatmapInsightsSidebar(dom, hasData, useSingleDay, isReq, unit, fmtVal, insights);
     renderHeatmapPlot(C, dom, agg, hmObj, isReq, unit, useSingleDay, insights, hmWidth);
+    syncHeatmapEmptyState(hasData, scope);
+  }
+
+  function syncHeatmapEmptyState(hasData, scope) {
+    var getEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+      ? function (id) { return document.getElementById(id); }
+      : function () { return null; };
+    var section = getEl('heatmapSection');
+    var emptyEl = getEl('heatmapEmpty');
+    if (section && section.classList) section.classList.toggle('is-empty', !hasData);
+    if (App.dom.heatmapLayout && emptyEl) App.dom.heatmapLayout.hidden = !hasData;
+    if (!emptyEl) return;
+    emptyEl.hidden = hasData;
+    if (hasData || typeof App.syncEmptyActionButtons !== 'function') return;
+    var showAllHist = scope !== 'all';
+    var showScope = typeof App.hasNarrowScopeFilter === 'function' ? App.hasNarrowScopeFilter() : false;
+    App.syncEmptyActionButtons(emptyEl, { 'heatmap-all': showAllHist, 'reset-scope': showScope });
   }
 
   function setHeatmapScope(scope) {

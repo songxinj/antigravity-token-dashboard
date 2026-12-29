@@ -1,78 +1,323 @@
-<!-- 输出速度 -->
+<!-- 输出速度与首字响应 -->
 <section class="speed-section" id="speedSection" aria-label="输出速度">
-  <div class="section-head">
+  <div class="section-head speed-section-head">
     <div class="section-title-wrap">
+      <span class="card-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
+        </svg>
+      </span>
       <h2 class="section-title">输出速度</h2>
+      <span class="speed-section-desc">吞吐速度与首字响应</span>
       <div class="info-wrap" id="speedInfoWrap">
-        <button type="button" class="info-btn" id="speedInfoBtn" aria-label="查看输出速度说明" aria-expanded="false" aria-controls="speedInfoPopover">i</button>
-        <div class="info-popover glass-popover" id="speedInfoPopover" role="tooltip" hidden>
-          优先使用 Antigravity 原生对话计时（首 Token 延迟 + 流式输出耗时，含思考 Token）；缺少原生计时的旧日志自动回退为相邻步骤时间差估算。
+        <button type="button" class="info-btn speed-help-btn" id="speedInfoBtn" aria-label="查看指标含义与样本覆盖率说明" aria-expanded="false" aria-controls="speedInfoPopover">?</button>
+        <div class="info-popover glass-popover speed-info-popover" id="speedInfoPopover" role="tooltip" hidden>
+          <div class="speed-info-head">指标速览</div>
+          <dl class="speed-info-list">
+            <div class="speed-info-row">
+              <dt><span class="speed-info-badge is-throughput">中位数</span> 日常体感基准</dt>
+              <dd>一半请求比它快、一半比它慢，代表日常最常见的真实体感。</dd>
+            </div>
+            <div class="speed-info-row">
+              <dt><span class="speed-info-badge is-latency">P90</span> 90% 分位边界</dt>
+              <dd>90% 请求都落在此值以内：输出速度看高速流畅表现，首字延迟看慢响应上限。</dd>
+            </div>
+            <div class="speed-info-row">
+              <dt><span class="speed-info-badge">覆盖率</span> 为什么不是 100%</dt>
+              <dd>输出速度仅统计耗时 0.1s–600s 的有效生成；首字延迟还需实际输出 Token 且首字计时有效（≤ 总耗时）。纯工具调用、空输出、旧日志或异常耗时会被自动过滤，避免拉偏结果。</dd>
+            </div>
+          </dl>
         </div>
       </div>
     </div>
     <span class="meta-pill tabular-nums" id="speedSampleBadge">有效样本 0 条</span>
   </div>
 
-  <div class="speed-stats card">
-    <div class="speed-stat">
-      <div class="speed-stat-k">加权平均速度</div>
-      <div class="speed-stat-v tabular-nums" id="speedValWeighted">—</div>
-      <div class="speed-stat-sub tabular-nums" id="speedSubWeighted">Σout_有效 / Σdur</div>
-    </div>
-    <div class="speed-stat">
-      <div class="speed-stat-k">P50 速度</div>
-      <div class="speed-stat-v tabular-nums" id="speedValP50">—</div>
-      <div class="speed-stat-sub tabular-nums" id="speedSubP50">中位输出速度</div>
-    </div>
-    <div class="speed-stat">
-      <div class="speed-stat-k">P90 速度</div>
-      <div class="speed-stat-v tabular-nums" id="speedValP90">—</div>
-      <div class="speed-stat-sub tabular-nums" id="speedSubP90">高分段速度表现</div>
-    </div>
-    <div class="speed-stat">
-      <div class="speed-stat-k">平均生成耗时</div>
-      <div class="speed-stat-v tabular-nums" id="speedValAvgDur">—</div>
-      <div class="speed-stat-sub tabular-nums" id="speedSubAvgDur">Σdur / 有效样本数</div>
-    </div>
-    <div class="speed-stat">
-      <div class="speed-stat-k">样本覆盖率</div>
-      <div class="speed-stat-v tabular-nums" id="speedValCoverage">0.0%</div>
-      <div class="speed-stat-sub tabular-nums" id="speedSubCoverage">有效样本 / 总请求</div>
-    </div>
-  </div>
+  <!-- 双柱式核心摘要：左柱输出速度，右柱首字响应延迟 -->
+  <div class="speed-pillars" id="speedPillars">
+    <article class="card speed-pillar speed-pillar-throughput" aria-label="输出吞吐速度摘要">
+      <div class="speed-pillar-head">
+        <div class="speed-pillar-title-wrap">
+          <span class="speed-pillar-icon is-throughput" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.6 18a9 9 0 1 1 16.8 0H3.6ZM12 14l4.8-5.6M6.5 12h1.1M12 6.5v1.1m5.5 4.4h-1.1" />
+              <circle cx="12" cy="14" r="1.4" />
+            </svg>
+          </span>
+          <h3 class="speed-pillar-title">输出速度</h3>
+        </div>
+        <span class="speed-dir-pill is-higher">越高越快</span>
+      </div>
 
-  <div class="charts-grid charts-grid-a speed-charts-row">
-    <article class="chart-card card">
-      <div class="chart-header">
-        <div>
-          <h3 class="chart-title" id="speedTrendTitle">输出速度趋势</h3>
-          <p class="chart-sub" id="speedTrendSub">P50 与 P90 输出速度（tok/s）</p>
+      <div class="speed-hero-band">
+        <div class="speed-hero-primary">
+          <div class="speed-metric-label" data-ui-tip="中位数：一半请求快于此值、一半慢于此值，反映日常真实体感">
+            <span>中位数</span>
+          </div>
+          <div class="speed-hero-val is-throughput tabular-nums" id="speedValP50">—</div>
+          <div class="speed-hero-sub tabular-nums" id="speedSubP50">一半请求快于此值</div>
+        </div>
+        <div class="speed-hero-aside">
+          <div class="speed-aside-label" data-ui-tip="总有效输出 Token 除以总生成耗时，反映整体平均吞吐">加权均速</div>
+          <div class="speed-aside-val tabular-nums" id="speedValWeighted">—</div>
+          <div class="speed-aside-sub tabular-nums" id="speedSubWeighted">总有效输出 / 总耗时</div>
         </div>
       </div>
-      <div class="chart-body" id="chartSpeedTrend"></div>
-    </article>
 
-    <article class="chart-card card">
-      <div class="chart-header">
-        <div>
-          <h3 class="chart-title">速度分布</h3>
-          <p class="chart-sub">按 tok/s 区间统计有效请求数</p>
+      <div class="speed-subgrid cols-3">
+        <div class="speed-subcell">
+          <div class="speed-sub-k">
+            <span>高速表现</span>
+            <span class="speed-tag" data-ui-tip="90 分位 (P90)：90% 有效请求速度落在此值以内，体现高分段流畅度">前 10% · P90</span>
+          </div>
+          <div class="speed-sub-v tabular-nums" id="speedValP90">—</div>
+          <div class="speed-sub-note tabular-nums" id="speedSubP90">90% 请求速度 ≤ 此值</div>
+        </div>
+        <div class="speed-subcell">
+          <div class="speed-sub-k">平均单次耗时</div>
+          <div class="speed-sub-v tabular-nums" id="speedValAvgDur">—</div>
+          <div class="speed-sub-note tabular-nums" id="speedSubAvgDur">累计耗时 / 有效样本</div>
+        </div>
+        <div class="speed-subcell speed-subcell-cov" data-ui-tip="仅统计耗时 0.1s–600s 的有效样本，自动剔除纯工具调用、空输出与异常耗时">
+          <div class="speed-sub-k">有效样本覆盖</div>
+          <div class="speed-sub-v tabular-nums" id="speedValCoverage">0.0%</div>
+          <div class="speed-cov-track is-throughput" aria-hidden="true">
+            <span class="speed-cov-fill" id="speedCovBar" style="width:0%"></span>
+          </div>
+          <div class="speed-sub-note tabular-nums" id="speedSubCoverage">有效样本 / 总请求</div>
         </div>
       </div>
-      <div class="chart-body" id="chartSpeedHist"></div>
+    </article>
+
+    <article class="card speed-pillar speed-pillar-latency" aria-label="首 Token 响应延迟摘要">
+      <div class="speed-pillar-head">
+        <div class="speed-pillar-title-wrap">
+          <span class="speed-pillar-icon is-latency" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="13.5" r="7.5" />
+              <path d="M10 2.5h4M12 2.5V6m5.6 2.6 1.8-1.8M12 10v3.8l2.8 1.5" />
+            </svg>
+          </span>
+          <h3 class="speed-pillar-title">首字响应延迟</h3>
+        </div>
+        <span class="speed-dir-pill is-lower">越低越快</span>
+      </div>
+
+      <div class="speed-hero-band">
+        <div class="speed-hero-primary">
+          <div class="speed-metric-label" data-ui-tip="中位数：一半请求在此时间内返回首个 Token">
+            <span>中位数</span>
+          </div>
+          <div class="speed-hero-val is-latency tabular-nums" id="speedValTtftP50">—</div>
+          <div class="speed-hero-sub tabular-nums" id="speedSubTtftP50">一半请求在此时间内出首字</div>
+        </div>
+        <div class="speed-hero-aside">
+          <div class="speed-aside-label" data-ui-tip="全部具备原生首字计时的有效请求的算术平均等待时间">平均等待</div>
+          <div class="speed-aside-val tabular-nums" id="speedValTtftAvg">—</div>
+          <div class="speed-aside-sub tabular-nums" id="speedSubTtftAvg">暂无首 Token 计时</div>
+        </div>
+      </div>
+
+      <div class="speed-subgrid cols-2">
+        <div class="speed-subcell">
+          <div class="speed-sub-k">
+            <span>慢响上限</span>
+            <span class="speed-tag" data-ui-tip="90 分位 (P90)：90% 有效请求首字等待不超过此值，用来评估慢响应边界">90% 内 · P90</span>
+          </div>
+          <div class="speed-sub-v tabular-nums" id="speedValTtftP90">—</div>
+          <div class="speed-sub-note tabular-nums" id="speedSubTtftP90">90% 请求首字 ≤ 此值</div>
+        </div>
+        <div class="speed-subcell speed-subcell-cov" data-ui-tip="仅统计具备原生首字计时、有实际输出 Token 且首字时间 ≤ 总耗时的请求，旧日志与纯工具调用会自动排除">
+          <div class="speed-sub-k">首字计时覆盖</div>
+          <div class="speed-sub-v tabular-nums" id="speedValTtftCov">0.0%</div>
+          <div class="speed-cov-track is-latency" aria-hidden="true">
+            <span class="speed-cov-fill" id="speedTtftCovBar" style="width:0%"></span>
+          </div>
+          <div class="speed-sub-note tabular-nums" id="speedSubTtftCov">需有效输出与原生计时</div>
+        </div>
+      </div>
     </article>
   </div>
 
-  <article class="chart-card card speed-models-card">
-    <div class="chart-header">
-      <div>
-        <h3 class="chart-title">模型速度排行</h3>
-        <p class="chart-sub" id="speedModelsSub">按 P50 降序（样本 ≥ 10）</p>
+  <!-- 一体化趋势与分布分析面板（单维度切换，紧凑省空间） -->
+  <section class="card speed-workspace" id="speedWorkspace" data-view="speed" aria-label="输出速度与首字延迟趋势和分布">
+    <div class="speed-workspace-head">
+      <div class="speed-workspace-title-wrap">
+        <span class="speed-panel-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l5-6 4 3 5-7 4 3" />
+            <path d="M3 20h18" />
+          </svg>
+        </span>
+        <h3 class="speed-panel-title">趋势与分布</h3>
+        <span class="speed-panel-note">左侧看时间走势，右侧看区间集中度</span>
+      </div>
+      <div class="segmented segmented-xs" id="speedViewModeGroup" role="group" aria-label="趋势与分布显示维度">
+        <button type="button" class="seg-btn seg-btn-xs active" data-speed-view="speed" aria-pressed="true">输出速度</button>
+        <button type="button" class="seg-btn seg-btn-xs" data-speed-view="ttft" aria-pressed="false">首字延迟</button>
       </div>
     </div>
-    <div class="speed-models-grid">
-      <div class="chart-body" id="chartSpeedModels"></div>
-      <div class="chart-body" id="chartSpeedModels2"></div>
+
+    <div class="speed-band speed-band-throughput" id="speedBandThroughput" data-speed-band="speed">
+      <div class="speed-band-grid">
+        <div class="speed-pane speed-pane-trend">
+          <div class="speed-pane-head">
+            <div class="speed-pane-title-row">
+              <svg class="speed-pane-icon is-throughput" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-6 4 3 5-7 4 3" /></svg>
+              <h4 class="speed-pane-title" id="speedTrendTitle">输出速度趋势</h4>
+            </div>
+            <p class="speed-pane-sub" id="speedTrendSub">中位数与 90 分位 (P90) 走势（tok/s）</p>
+          </div>
+          <div class="chart-body" id="chartSpeedTrend"></div>
+        </div>
+        <div class="speed-pane speed-pane-hist">
+          <div class="speed-pane-head">
+            <div class="speed-pane-title-row">
+              <svg class="speed-pane-icon is-throughput" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M7 16v-4M12 16V6M17 16v-7" /></svg>
+              <h4 class="speed-pane-title">速度区间分布</h4>
+            </div>
+            <p class="speed-pane-sub">各 tok/s 区间内的有效请求数</p>
+          </div>
+          <div class="chart-body" id="chartSpeedHist"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="speed-band speed-band-latency" id="speedBandLatency" data-speed-band="ttft" hidden>
+      <div class="speed-band-grid">
+        <div class="speed-pane speed-pane-trend">
+          <div class="speed-pane-head">
+            <div class="speed-pane-title-row">
+              <svg class="speed-pane-icon is-latency" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
+              <h4 class="speed-pane-title" id="ttftTrendTitle">首字延迟趋势</h4>
+            </div>
+            <p class="speed-pane-sub" id="ttftTrendSub">中位数与 90 分位 (P90) 走势（越低越快）</p>
+          </div>
+          <div class="chart-body" id="chartTtftTrend"></div>
+        </div>
+        <div class="speed-pane speed-pane-hist">
+          <div class="speed-pane-head">
+            <div class="speed-pane-title-row">
+              <svg class="speed-pane-icon is-latency" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16M7 16v-4M12 16V6M17 16v-7" /></svg>
+              <h4 class="speed-pane-title">首字延迟分布</h4>
+            </div>
+            <p class="speed-pane-sub">各首字等待区间内的有效请求数</p>
+          </div>
+          <div class="chart-body" id="chartTtftHist"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-empty is-throughput" id="speedWorkspaceEmpty" hidden>
+      <div class="panel-empty-visual" aria-hidden="true">
+        <span class="panel-empty-ring"></span>
+        <span class="panel-empty-badge" id="speedWorkspaceEmptyIcon">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l5-6 4 3 5-7 4 3" /><path d="M3 20h18" />
+          </svg>
+        </span>
+      </div>
+      <h4 class="panel-empty-title" id="speedWorkspaceEmptyTitle">暂无有效速度样本</h4>
+      <p class="panel-empty-desc" id="speedWorkspaceEmptyDesc">仅统计耗时 0.1s–600s 的有效生成请求，纯工具调用与空输出会自动过滤。</p>
+      <div class="panel-empty-dims" id="speedWorkspaceEmptyDims" aria-hidden="true">
+        <span class="panel-empty-dim">中位数 / P90 走势</span>
+        <span class="panel-empty-dim">速率区间分布</span>
+        <span class="panel-empty-dim">0.1s–600s 有效采样</span>
+      </div>
+      <div class="panel-empty-actions" id="speedWorkspaceEmptyActions" hidden>
+        <button type="button" class="panel-empty-btn is-primary" id="speedWorkspaceSwitchBtn" hidden></button>
+        <button type="button" class="panel-empty-btn is-primary" id="speedWorkspaceAllTimeBtn" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>查看全部时段</span>
+        </button>
+        <button type="button" class="panel-empty-btn" id="speedWorkspaceResetScopeBtn" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>恢复全部模型与工作区</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 模型性能排行卡片 -->
+  <article class="card speed-models-card" id="speedModelsCard" aria-label="模型速度与首字延迟排行榜">
+    <div class="speed-models-head">
+      <div class="speed-models-title-wrap">
+        <span class="speed-panel-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6h12M4 12h16M4 18h8" />
+          </svg>
+        </span>
+        <div class="speed-models-titles">
+          <h3 class="speed-panel-title" id="speedModelsTitle">模型速度排行榜</h3>
+          <p class="speed-panel-sub" id="speedModelsSub">按中位数降序 · 样本 ≥ 10</p>
+        </div>
+      </div>
+      <div class="segmented segmented-xs" id="speedModelsModeGroup" role="group" aria-label="模型性能排行维度">
+        <button type="button" class="seg-btn seg-btn-xs active" data-speed-rank="speed" aria-pressed="true">输出速度排行</button>
+        <button type="button" class="seg-btn seg-btn-xs" data-speed-rank="ttft" aria-pressed="false">首字延迟排行</button>
+      </div>
+    </div>
+    <div class="speed-models-body" id="speedModelsBody">
+      <div class="speed-models-grid">
+        <div class="chart-body" id="chartSpeedModels"></div>
+        <div class="chart-body" id="chartSpeedModels2"></div>
+      </div>
+    </div>
+    <div class="panel-empty is-compact is-throughput" id="speedModelsEmpty" hidden>
+      <div class="panel-empty-visual" aria-hidden="true">
+        <span class="panel-empty-ring"></span>
+        <span class="panel-empty-badge">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 6h12M4 12h16M4 18h8" />
+          </svg>
+        </span>
+      </div>
+      <h4 class="panel-empty-title" id="speedModelsEmptyTitle">暂无模型速度排行榜</h4>
+      <p class="panel-empty-desc" id="speedModelsEmptyDesc">当前筛选范围内尚未累计到足够的有效样本，达标后将自动按中位数生成模型性能对比。</p>
+      <div class="panel-empty-dims" id="speedModelsEmptyDims" aria-hidden="true">
+        <span class="panel-empty-dim">入榜门槛：单模型 ≥ 10 样本</span>
+        <span class="panel-empty-dim" id="speedModelsEmptyMetricDim">按中位数降序对比</span>
+      </div>
+      <div class="panel-empty-actions" id="speedModelsEmptyActions" hidden>
+        <button type="button" class="panel-empty-btn is-primary" id="speedModelsSwitchBtn" hidden></button>
+        <button type="button" class="panel-empty-btn is-primary" id="speedModelsAllTimeBtn" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>查看全部时段</span>
+        </button>
+        <button type="button" class="panel-empty-btn" id="speedModelsResetScopeBtn" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>恢复全部模型与工作区</span>
+        </button>
+      </div>
     </div>
   </article>
+
+  <div class="panel-empty is-throughput" id="speedSectionEmpty" hidden>
+    <div class="panel-empty-visual" aria-hidden="true">
+      <span class="panel-empty-ring"></span>
+      <span class="panel-empty-badge">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
+        </svg>
+      </span>
+    </div>
+    <h3 class="panel-empty-title" id="speedSectionEmptyTitle">当前筛选范围内暂无有效速度样本</h3>
+    <p class="panel-empty-desc" id="speedSectionEmptyDesc">所选时间、模型或工作区下暂无有效生成记录，产生样本后将自动呈现吞吐速度、首字延迟与排行。</p>
+    <div class="panel-empty-dims" aria-hidden="true">
+      <span class="panel-empty-dim">输出吞吐速度</span>
+      <span class="panel-empty-dim">首字响应延迟</span>
+      <span class="panel-empty-dim">趋势与区间分布</span>
+      <span class="panel-empty-dim">模型性能排行榜</span>
+    </div>
+    <div class="panel-empty-actions" hidden>
+      <button type="button" class="panel-empty-btn is-primary" data-empty-action="all-time" hidden>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span>查看全部时段</span>
+      </button>
+      <button type="button" class="panel-empty-btn" data-empty-action="reset-scope" hidden>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+        <span>恢复全部模型与工作区</span>
+      </button>
+    </div>
+  </div>
 </section>

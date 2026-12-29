@@ -165,6 +165,28 @@ def _emit_segment_records(
     return user_msgs, compactions
 
 
+def _sort_emitted_transcript_outputs(
+    raw_records: list[RawRecord],
+    emitted_steps: list[int | None],
+    emitted_tools: list[RawToolCall] | None,
+    *,
+    raw_tools_out: list[RawToolCall] | None,
+    record_steps_out: list[int | None] | None,
+) -> list[RawRecord]:
+    if raw_records:
+        order = sorted(
+            range(len(raw_records)),
+            key=lambda i: (raw_records[i].ts, 0 if emitted_steps[i] is not None else 1, emitted_steps[i] or 0, i),
+        )
+        raw_records = [raw_records[i] for i in order]
+        if record_steps_out is not None:
+            record_steps_out.extend(emitted_steps[i] for i in order)
+    if raw_tools_out is not None and emitted_tools:
+        emitted_tools.sort(key=lambda tc: tc.ts)
+        raw_tools_out.extend(emitted_tools)
+    return raw_records
+
+
 def _collect_transcript_raw_with_compactions(
     transcript_path: Path,
     *,
@@ -179,41 +201,30 @@ def _collect_transcript_raw_with_compactions(
     segments, no_step_entries, first_user_content = _build_transcript_segments(
         transcript_path, clean_len_out=clean_len_out
     )
-    user_msgs = 0
-    compactions = 0
+    user_msgs = compactions = 0
     raw_records: list[RawRecord] = []
+    emitted_steps: list[int | None] = []
+    emitted_tools: list[RawToolCall] | None = [] if raw_tools_out is not None else None
     step_models = step_model_by_idx or {}
     valid_upper = max_valid_epoch_sec() if max_valid_ts is None else max_valid_ts
 
-    for seg in segments:
-        if not seg:
-            continue
-        u_cnt, c_cnt = _emit_segment_records(
-            [seg[k] for k in sorted(seg.keys())],
-            step_models=step_models,
-            default_model_enum=default_model_enum,
-            valid_upper=valid_upper,
-            raw_records=raw_records,
-            raw_tools_out=raw_tools_out,
-            record_steps_out=record_steps_out,
-        )
-        user_msgs += u_cnt
-        compactions += c_cnt
-
+    groups = [[seg[k] for k in sorted(seg.keys())] for seg in segments if seg]
     if no_step_entries:
+        groups.append(no_step_entries)
+    for ordered_entries in groups:
         u_cnt, c_cnt = _emit_segment_records(
-            no_step_entries,
-            step_models=step_models,
-            default_model_enum=default_model_enum,
-            valid_upper=valid_upper,
-            raw_records=raw_records,
-            raw_tools_out=raw_tools_out,
-            record_steps_out=record_steps_out,
+            ordered_entries, step_models=step_models, default_model_enum=default_model_enum,
+            valid_upper=valid_upper, raw_records=raw_records, raw_tools_out=emitted_tools,
+            record_steps_out=emitted_steps,
         )
         user_msgs += u_cnt
         compactions += c_cnt
 
-    return raw_records, user_msgs, first_user_content, compactions
+    sorted_records = _sort_emitted_transcript_outputs(
+        raw_records, emitted_steps, emitted_tools,
+        raw_tools_out=raw_tools_out, record_steps_out=record_steps_out,
+    )
+    return sorted_records, user_msgs, first_user_content, compactions
 
 
 def collect_transcript_raw(

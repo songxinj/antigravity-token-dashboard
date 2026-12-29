@@ -3,28 +3,6 @@
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
 
-  function makeStatBox(label, opts) {
-    var escapeHtml = App.escapeHtml;
-    var valueText;
-    var exactText = '';
-    var title = opts.title || '';
-    if (typeof opts.n === 'number') {
-      var p = App.dualParts(opts.n);
-      valueText = p.compact;
-      exactText = p.same ? '' : p.full;
-      if (!title) title = p.full;
-    } else {
-      valueText = opts.text;
-      if (!title) title = opts.text;
-    }
-    return '<div class="drawer-stat-box' + (opts.primary ? ' is-primary' : '') + '" title="' + escapeHtml(title + (opts.sub ? ' · ' + opts.sub : '')) + '">' +
-      '<div class="drawer-stat-k">' + escapeHtml(label) + '</div>' +
-      '<div class="drawer-stat-v">' + escapeHtml(valueText) + '</div>' +
-      '<div class="drawer-stat-exact' + (exactText ? '' : ' is-empty') + '">' + escapeHtml(exactText || '—') + '</div>' +
-      (opts.sub ? '<div class="drawer-stat-sub">' + escapeHtml(opts.sub) + '</div>' : '') +
-    '</div>';
-  }
-
   function ctxLevelClass(pct) {
     if (pct === null || pct === undefined || !isFinite(pct)) return 'ctx-low';
     if (pct >= 85) return 'ctx-high';
@@ -67,7 +45,7 @@
         (limDual && ctx.hasRegular ? '<span class="drawer-ctx-limit">/ ' + escapeHtml(limDual.compact) + '</span>' : ''),
       exactLine: exactLine,
       barHtml: ctx.ctxPct !== null
-        ? '<div class="drawer-ctx-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.min(100, Math.round(ctx.ctxPct)) + '">' +
+        ? '<div class="drawer-ctx-bar" role="progressbar" aria-label="' + escapeHtml(ctxLabel) + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.max(0, Math.min(100, Math.round(ctx.ctxPct))) + '">' +
             '<span class="drawer-ctx-bar-fill ' + levelCls + '" style="width:' + Math.min(100, Math.max(0, ctx.ctxPct)).toFixed(1) + '%"></span>' +
           '</div>'
         : '',
@@ -146,30 +124,66 @@
 
   function renderNavLinkButton(link) {
     var escapeHtml = App.escapeHtml;
-    if (link.navId !== undefined) {
-      return '<button type="button" class="link-btn" data-nav-conv-id="' + escapeHtml(link.navId) + '" data-nav-rollup="' + (link.navRollup ? '1' : '0') + '">' + escapeHtml(link.label) + '</button>';
+    if (!link || link.navId === undefined || link.navId === null || link.navId === '') {
+      return '<span>' + escapeHtml(link && link.label ? link.label : '') + '</span>';
     }
-    return '<button type="button" class="link-btn" data-nav-conv="' + link.navIdx + '">' + escapeHtml(link.label) + '</button>';
+    return '<button type="button" class="link-btn" data-nav-conv-id="' + escapeHtml(link.navId) + '" data-nav-rollup="' + (link.navRollup ? '1' : '0') + '">' + escapeHtml(link.label) + '</button>';
   }
 
   function renderDrawerMetaHtml(meta) {
     var escapeHtml = App.escapeHtml;
+    var hasPath = Boolean(meta.workspacePath && meta.workspacePath !== '无');
+    var pathHtml = hasPath
+      ? '<span class="drawer-meta-path" title="' + escapeHtml(meta.workspacePath) + '">' + escapeHtml(meta.workspacePath) + '</span>'
+      : '';
+    var wsIcon = '<svg class="drawer-meta-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+    var msgIcon = '<svg class="drawer-meta-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/></svg>';
+    var clkIcon = '<svg class="drawer-meta-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
+
     var html =
-      '<div class="drawer-meta-item"><div class="drawer-meta-k">工作区</div><div class="drawer-meta-v">' + escapeHtml(meta.workspace) + '</div></div>' +
-      '<div class="drawer-meta-item"><div class="drawer-meta-k">用户消息数' + (meta.hasSubs ? '（含子代理）' : '') + '</div>' +
-        '<div class="drawer-meta-v tabular-nums">全会话共 ' + App.fmtFull(meta.userMsgs) + ' 条</div></div>' +
-      '<div class="drawer-meta-item full-span"><div class="drawer-meta-k">活跃时间（当前筛选范围）</div><div class="drawer-meta-v tabular-nums">' + escapeHtml(meta.timeRange) + '</div></div>' +
-      '<div class="drawer-meta-item full-span"><div class="drawer-meta-k">工作区路径</div><div class="drawer-meta-v">' + escapeHtml(meta.workspacePath) + '</div></div>';
+      '<div class="drawer-meta-top">' +
+        '<div class="drawer-meta-cell">' +
+          '<div class="drawer-meta-k">' + wsIcon + '<span>工作区</span></div>' +
+          '<div class="drawer-meta-v-row">' +
+            '<span class="drawer-meta-v" title="' + escapeHtml(meta.workspace) + '">' + escapeHtml(meta.workspace) + '</span>' +
+            pathHtml +
+          '</div>' +
+        '</div>' +
+        '<div class="drawer-meta-cell drawer-meta-cell-msgs">' +
+          '<div class="drawer-meta-k">' + msgIcon + '<span>用户消息数' + (meta.hasSubs ? '（含子代理）' : '') + '</span></div>' +
+          '<div class="drawer-meta-v tabular-nums">全会话共 ' + App.fmtFull(meta.userMsgs) + ' 条</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="drawer-meta-row">' +
+        '<span class="drawer-meta-k">' + clkIcon + '<span>活跃时间</span><span class="drawer-meta-hint">当前筛选</span></span>' +
+        '<span class="drawer-meta-v tabular-nums">' + escapeHtml(meta.timeRange) + '</span>' +
+      '</div>';
+
     if (meta.parentLink) {
-      html += '<div class="drawer-meta-item full-span"><div class="drawer-meta-k">父会话</div><div class="drawer-meta-v">' + renderNavLinkButton(meta.parentLink) + '</div></div>';
+      html += '<div class="drawer-meta-row"><span class="drawer-meta-k">父会话</span><span class="drawer-meta-v">' + renderNavLinkButton(meta.parentLink) + '</span></div>';
     }
     if (meta.rootLink) {
-      html += '<div class="drawer-meta-item full-span"><div class="drawer-meta-k">所属主会话</div><div class="drawer-meta-v">' + renderNavLinkButton(meta.rootLink) + '</div></div>';
+      html += '<div class="drawer-meta-row"><span class="drawer-meta-k">所属主会话</span><span class="drawer-meta-v">' + renderNavLinkButton(meta.rootLink) + '</span></div>';
     }
     if (meta.orphanParentId) {
-      html += '<div class="drawer-meta-item full-span"><div class="drawer-meta-k">父会话 ID（未在当前数据中找到）</div><div class="drawer-meta-v">' + escapeHtml(meta.orphanParentId) + '</div></div>';
+      html += '<div class="drawer-meta-row"><span class="drawer-meta-k">父会话 ID（未找到）</span><span class="drawer-meta-v drawer-meta-path">' + escapeHtml(meta.orphanParentId) + '</span></div>';
     }
     return html;
+  }
+
+  function formatTtftVal(sec) {
+    if (typeof App.formatTtft === 'function') return App.formatTtft(sec);
+    return (sec > 0) ? sec.toFixed(2) + ' s' : '—';
+  }
+
+  function renderSubagentTtftPill(sc) {
+    var primary = (sc.p50Ttft !== null && sc.p50Ttft > 0) ? sc.p50Ttft : ((sc.avgTtft !== null && sc.avgTtft > 0) ? sc.avgTtft : null);
+    if (!(sc.ttftSamples > 0) || primary === null) return '';
+    var tip = '首字中位数 ' + formatTtftVal(primary) +
+      (sc.avgTtft !== null && sc.avgTtft > 0 ? (' · 平均 ' + formatTtftVal(sc.avgTtft)) : '') +
+      (sc.p90Ttft !== null && sc.p90Ttft > 0 ? (' · P90 ' + formatTtftVal(sc.p90Ttft)) : '') +
+      '（' + App.fmtFull(sc.ttftSamples) + ' 条样本）';
+    return '<span class="sub-ttft-pill" title="' + App.escapeHtml(tip) + '">首字 ' + App.escapeHtml(formatTtftVal(primary)) + '</span>';
   }
 
   function renderDrawerSubagentRowsHtml(subList) {
@@ -188,7 +202,7 @@
               '<span class="drawer-sub-title-text">' + escapeHtml(sc.title) + '</span>' +
               (sc.agent && String(sc.title).indexOf(sc.agent) === -1 ? '<span class="badge-agent">' + escapeHtml(sc.agent) + '</span>' : '') +
             '</span>' +
-            '<span class="drawer-sub-meta">' + App.modelChipHtml(sc.mainModelName, sc.mainModelIdx) + '<span>' + fmtFull(sc.requests) + ' 次请求</span>' + renderSubagentCtxPills(sc.ctx) + '</span>' +
+            '<span class="drawer-sub-meta">' + App.modelChipHtml(sc.mainModelName, sc.mainModelIdx) + '<span>' + fmtFull(sc.requests) + ' 次请求</span>' + renderSubagentTtftPill(sc) + renderSubagentCtxPills(sc.ctx) + '</span>' +
           '</span>' +
           '<span class="drawer-sub-tokens">' + dualHtml(sc.total) + '</span>' +
           '<span class="drawer-sub-share"><span>' + sc.sharePct.toFixed(1) + '%</span>' +
@@ -210,10 +224,18 @@
       var mp = App.dualParts(mm.total);
       var color = state.modelColorMap[mm.modelIdx] || sem.accent;
       var mCostTxt = mm.costUsd !== null ? (' · 预估 ' + App.fmtMoney(mm.costUsd, state.pricing.currency)) : '';
+      var mTtftPrimary = (mm.p50Ttft !== null && mm.p50Ttft > 0) ? mm.p50Ttft : ((mm.avgTtft !== null && mm.avgTtft > 0) ? mm.avgTtft : null);
+      var mTtftDisp = (mm.ttftSamples > 0 && mTtftPrimary !== null) ? (' · 首字 ' + formatTtftVal(mTtftPrimary)) : '';
+      var mTtftFull = (mm.ttftSamples > 0 && mTtftPrimary !== null)
+        ? (' · 首字中位数 ' + formatTtftVal(mTtftPrimary) +
+          (mm.avgTtft !== null && mm.avgTtft > 0 ? (' / 平均 ' + formatTtftVal(mm.avgTtft)) : '') +
+          (mm.p90Ttft !== null && mm.p90Ttft > 0 ? (' / P90 ' + formatTtftVal(mm.p90Ttft)) : '') +
+          '（' + fmtFull(mm.ttftSamples) + ' 样本）')
+        : '';
       var subDisplay = fmtFull(mm.requests) + ' 次请求 · 输入 ' + fmtCompact(mm.input) +
-        ' · 缓存 ' + fmtCompact(mm.cacheRead) + ' · 输出 ' + fmtCompact(mm.output) + mCostTxt;
+        ' · 缓存 ' + fmtCompact(mm.cacheRead) + ' · 输出 ' + fmtCompact(mm.output) + mTtftDisp + mCostTxt;
       var subFull = fmtFull(mm.requests) + ' 次请求 · 输入 ' + fmtFull(mm.input) +
-        ' · 缓存 ' + fmtFull(mm.cacheRead) + ' · 输出 ' + fmtFull(mm.output) + mCostTxt;
+        ' · 缓存 ' + fmtFull(mm.cacheRead) + ' · 输出 ' + fmtFull(mm.output) + mTtftFull + mCostTxt;
       mHtml +=
         '<div class="drawer-model-row">' +
           '<div class="drawer-model-top">' +
@@ -231,7 +253,6 @@
     return mHtml;
   }
 
-  App.makeStatBox = makeStatBox;
   App.ctxLevelClass = ctxLevelClass;
   App.renderDrawerContextHtml = renderDrawerContextHtml;
   App.renderSubagentCtxPills = renderSubagentCtxPills;

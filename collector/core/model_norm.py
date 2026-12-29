@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from collector.core.constants import (
     CONTEXT_COMPACTION_MODEL,
     FAMILY_BASE_MAP,
@@ -14,6 +16,134 @@ from collector.core.constants import (
     UNKNOWN_MODEL,
 )
 from collector.core.records import safe_nonneg_int
+
+_PRO_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])pro(?:$|[^a-z0-9])")
+_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9.]+")
+_VERSION_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?$")
+
+_GEMINI_GENERIC_TOKENS = frozenset((
+    "gemini",
+    "pro",
+    "flash",
+    "ultra",
+    "nano",
+    "thinking",
+    "tiered",
+    "preview",
+    "latest",
+    "default",
+    "worker",
+    "browser",
+    "subagent",
+    "compaction",
+    "trial",
+    "orchestrator",
+    "agy",
+    "high",
+    "medium",
+    "low",
+    "xhigh",
+    "extra",
+    "minimal",
+    "max",
+    "none",
+))
+
+_SLUG_TIER_DISPLAY: dict[str, str] = {
+    "xhigh": "XHigh",
+    "extra": "Extra",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "minimal": "Minimal",
+    "none": "None",
+    "max": "Max",
+    "thinking": "Thinking",
+    "tiered": "Tiered",
+}
+
+_TIER_ALT = "xhigh|extra|high|medium|low|minimal|none|max|thinking|tiered"
+_ORCH_SLUG_RE = re.compile(r"^gemini-(?:pro-)?orchestrator-([a-z][a-z0-9]*)$")
+_GEMINI_CODENAME_SLUG_RE = re.compile(
+    rf"^gemini-(?:(\d+(?:\.\d+)?)-)?([a-z][a-z]+)(?:-(tiered))?(?:-({_TIER_ALT}))?$"
+)
+_GEMINI_TIERED_BASE_SLUG_RE = re.compile(
+    rf"^gemini-(\d+(?:\.\d+)?)-(pro|flash)-({_TIER_ALT})$"
+)
+_CLAUDE_SLUG_RE = re.compile(
+    rf"^claude-(opus|sonnet|haiku)-(\d+)(?:[.-](\d+))?(?:-({_TIER_ALT}))?$"
+)
+
+
+def _extract_gemini_codename(text: str) -> str | None:
+    """Extract a dynamic Gemini/Orchestrator codename token, excluding generic qualifiers & versions."""
+    if not text:
+        return None
+    tokens = [tok for tok in _TOKEN_SPLIT_RE.split(text.lower()) if tok]
+    anchor_idx = -1
+    for idx, tok in enumerate(tokens):
+        if tok in ("gemini", "orchestrator"):
+            anchor_idx = idx
+            break
+    if anchor_idx < 0:
+        return None
+    for tok in tokens[anchor_idx + 1 :]:
+        if len(tok) < 2 or _VERSION_TOKEN_RE.match(tok) or tok in _GEMINI_GENERIC_TOKENS:
+            continue
+        if tok.isalpha():
+            return tok
+    return None
+
+
+def _collect_gemini_subfamilies(text_l: str) -> set[str]:
+    subs = {s for s in GEMINI_SUBFAMILIES if s in text_l}
+    dyn = _extract_gemini_codename(text_l)
+    if dyn:
+        subs.add(dyn)
+    return subs
+
+
+def _extract_slug_tier(mid_l: str) -> str | None:
+    if "-" not in mid_l:
+        return None
+    tail = mid_l.rsplit("-", 1)[-1]
+    return _SLUG_TIER_DISPLAY.get(tail)
+
+
+def _format_generic_model_slug(mid_l: str) -> str | None:
+    """Humanize an unregistered canonical model slug into a readable display name preserving tier."""
+    if not mid_l or mid_l.startswith("model_placeholder_"):
+        return None
+
+    m_orch = _ORCH_SLUG_RE.match(mid_l)
+    if m_orch:
+        code = m_orch.group(1)
+        if code not in _GEMINI_GENERIC_TOKENS and code.isalpha():
+            return f"Orchestrator ({code.capitalize()})"
+        return None
+
+    m_gem_base = _GEMINI_TIERED_BASE_SLUG_RE.match(mid_l)
+    if m_gem_base:
+        ver, kind, tier = m_gem_base.groups()
+        return f"Gemini {ver} {kind.capitalize()} ({_SLUG_TIER_DISPLAY[tier]})"
+
+    m_gem = _GEMINI_CODENAME_SLUG_RE.match(mid_l)
+    if m_gem:
+        ver, code, tiered, tier = m_gem.groups()
+        if code in _GEMINI_GENERIC_TOKENS:
+            return None
+        parts = ["Gemini", *([ver] if ver else []), code.capitalize(), *(["Tiered"] if tiered else [])]
+        base = " ".join(parts)
+        return f"{base} ({_SLUG_TIER_DISPLAY[tier]})" if tier else base
+
+    m_claude = _CLAUDE_SLUG_RE.match(mid_l)
+    if m_claude:
+        family, major, minor, tier = m_claude.groups()
+        ver = f"{major}.{minor}" if minor is not None else major
+        base = f"Claude {family.capitalize()} {ver}"
+        return f"{base} ({_SLUG_TIER_DISPLAY[tier]})" if tier else base
+
+    return None
 
 
 def _has_cross_vendor_conflict(mid_l: str, lbl_l: str) -> bool:
@@ -31,20 +161,18 @@ def _is_label_obviously_mismatched(mid_l: str, lbl_l: str) -> bool:
     """Detect obvious UI parent-label mismatches against the executed model ID."""
     if not mid_l or not lbl_l:
         return False
-    if mid_l.startswith("model_placeholder_"):
-        return True
-    if _has_cross_vendor_conflict(mid_l, lbl_l):
+    if mid_l.startswith("model_placeholder_") or _has_cross_vendor_conflict(mid_l, lbl_l):
         return True
 
-    mid_sub = {s for s in GEMINI_SUBFAMILIES if s in mid_l}
-    lbl_sub = {s for s in GEMINI_SUBFAMILIES if s in lbl_l}
+    mid_sub = _collect_gemini_subfamilies(mid_l)
+    lbl_sub = _collect_gemini_subfamilies(lbl_l)
     if mid_sub and lbl_sub and not (mid_sub & lbl_sub):
         return True
-    if mid_sub and "flash" in lbl_l:
+    if mid_sub and ("flash" in lbl_l or _PRO_TOKEN_RE.search(lbl_l)):
         return True
-    if "flash" in mid_l and any(
-        token in lbl_l for token in ("orchestrator", "pro", *GEMINI_SUBFAMILIES)
-    ):
+    if _PRO_TOKEN_RE.search(mid_l) and ("flash" in lbl_l or (lbl_sub and "orchestrator" not in mid_l)):
+        return True
+    if "flash" in mid_l and (lbl_sub or any(tok in lbl_l for tok in ("orchestrator", "pro"))):
         return True
     if ("orchestrator" in mid_l) != ("orchestrator" in lbl_l):
         return True
@@ -52,7 +180,9 @@ def _is_label_obviously_mismatched(mid_l: str, lbl_l: str) -> bool:
         return True
     if ("opus" in mid_l and "sonnet" in lbl_l) or ("sonnet" in mid_l and "opus" in lbl_l):
         return True
-    return False
+    mid_tier = _extract_slug_tier(mid_l)
+    lbl_tier = _extract_tier_from_label(lbl_l, ("XHigh", "High", "Medium", "Low")) if mid_tier else None
+    return bool(mid_tier and lbl_tier and mid_tier != lbl_tier)
 
 
 def _extract_tier_from_label(lbl_l: str, allowed_tiers: tuple[str, ...]) -> str | None:
@@ -84,7 +214,7 @@ def normalize_model_name(
     *,
     default_unknown: str = UNKNOWN_MODEL,
 ) -> str:
-    """Canonicalize model names with strict ground-truth priority: enum -> ID -> family -> UI label."""
+    """Canonicalize model names: enum -> ID -> family -> validated UI label -> generic slug."""
     mid_s = mid.strip() if isinstance(mid, str) else ""
     lbl_s = lbl.strip() if isinstance(lbl, str) else ""
     mid_l = mid_s.lower()
@@ -106,6 +236,9 @@ def normalize_model_name(
 
     if lbl_s and "worker" not in mid_l and not _is_label_obviously_mismatched(mid_l, lbl_l):
         return lbl_s
+    formatted_slug = _format_generic_model_slug(mid_l)
+    if formatted_slug:
+        return formatted_slug
     if mid_s:
         return mid_s
     if lbl_s:

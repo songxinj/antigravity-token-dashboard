@@ -277,8 +277,117 @@ class PricingAndSettingsTests(ServerPricingBase):
 
     def test_shared_pricing_catalog_loaded_by_backend(self) -> None:
         from server_core import pricing as sp
+        from server_core.pricing import catalog as pcat
 
         self.assertTrue(sp._SHARED_CATALOG, "server_core.pricing should load assets/app/pricing-catalog.js")
         self.assertIn("Gemini 4 Neon", sp.DEFAULT_SYNC_FAMILIES)
-        self.assertEqual(sp.resolve_openrouter_candidates("Gemini 4 Neon"), ["google/gemini-4-neon"])
-        self.assertEqual(sp.resolve_openrouter_candidates("Claude Opus 5.5"), ["anthropic/claude-opus-5.5"])
+        self.assertFalse(any("tiered" in f.lower() for f in pcat.FALLBACK_SYNC_FAMILIES))
+        neon_cands = sp.resolve_openrouter_candidates("Gemini 4 Neon")
+        self.assertTrue(neon_cands and neon_cands[0] == "google/gemini-4-neon")
+        claude_55 = sp.resolve_openrouter_candidates("Claude Opus 5.5")
+        self.assertEqual(claude_55[0], "anthropic/claude-opus-5.5")
+
+        # Tier stripping: all tiers & Tiered variants map to the exact same canonical model candidates
+        self.assertEqual(pcat._strip_pricing_tier_suffixes("Gemini 4 Hydrogen Tiered (High)"), "Gemini 4 Hydrogen")
+        self.assertEqual(pcat._strip_pricing_tier_suffixes("Gemini 3.8 Flash (Tiered)"), "Gemini 3.8 Flash")
+        self.assertEqual(pcat._strip_pricing_tier_suffixes("Gemini Lithium (XHigh)"), "Gemini Lithium")
+        self.assertEqual(pcat._strip_pricing_tier_suffixes("gemini-4-helium-xhigh"), "gemini-4-helium")
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("Gemini 4 Hydrogen Tiered (High)"),
+            sp.resolve_openrouter_candidates("Gemini 4 Hydrogen"),
+        )
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("Gemini 3.8 Flash (Tiered)"),
+            sp.resolve_openrouter_candidates("Gemini 3.8 Flash"),
+        )
+
+        # L1/L2 Helium, Orchestrator (Carbon), and generalized future codename / Claude / GPT derivation
+        helium_cands = sp.resolve_openrouter_candidates("Gemini Helium")
+        self.assertEqual(helium_cands, ["google/gemini-helium", "google/gemini-4-helium", "~google/gemini-helium-latest"])
+        self.assertIn("google/gemini-4-carbon", sp.resolve_openrouter_candidates("Orchestrator (Carbon)"))
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("Gemini Lithium (XHigh)"),
+            ["google/gemini-lithium", "google/gemini-4-lithium", "~google/gemini-lithium-latest"],
+        )
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("Gemini 5 Krypton (Max)"),
+            ["google/gemini-krypton", "google/gemini-5-krypton", "google/gemini-4-krypton", "~google/gemini-krypton-latest"],
+        )
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("Claude Opus 6.0 (Thinking)"),
+            ["anthropic/claude-opus-6.0", "anthropic/claude-opus-6-0", "anthropic/claude-6.0-opus", "anthropic/claude-6-0-opus"],
+        )
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("Orchestrator (Krypton)"),
+            ["google/gemini-krypton", "google/gemini-4-krypton", "~google/gemini-krypton-latest"],
+        )
+        self.assertEqual(
+            sp.resolve_openrouter_candidates("GPT 5.2 (High)"),
+            ["openai/gpt-5.2", "openai/gpt-5-2"],
+        )
+
+    def test_openrouter_l1_l2_l3_display_name_fallback_and_variant_exclusion(self) -> None:
+        from server_core import pricing as sp
+
+        catalog_payload = {
+            "data": [
+                {
+                    "id": "google/gemini-helium",
+                    "name": "Google: Gemini Helium",
+                    "pricing": {"prompt": "0.0000015", "input_cache_read": "0.000000075", "completion": "0.0000075"},
+                },
+                {
+                    "id": "google/gemini-5-krypton",
+                    "name": "Google: Gemini 5 Krypton",
+                    "pricing": {"prompt": "0.000002", "input_cache_read": "0.0000001", "completion": "0.00001"},
+                },
+                {
+                    "id": "anthropic/claude-6-0-opus",
+                    "name": "Anthropic: Claude Opus 6.0",
+                    "pricing": {"prompt": "0.000005", "input_cache_read": "0.0000005", "completion": "0.000025"},
+                },
+                {
+                    "id": "acme/super-alpha:batch",
+                    "name": "Acme: Super Alpha",
+                    "pricing": {"prompt": "0.0000001", "completion": "0.0000002"},
+                },
+                {
+                    "id": "acme/super-alpha-v1",
+                    "name": "Acme: Super Alpha",
+                    "pricing": {"prompt": "0.000003", "input_cache_read": "0.0000003", "completion": "0.000012"},
+                },
+                {
+                    "id": "acme/nebula-custom-id",
+                    "name": "Acme: Nebula Core",
+                    "pricing": {"prompt": "0.0000025", "input_cache_read": "0.00000025", "completion": "0.00001"},
+                },
+            ]
+        }
+
+        def fake_opener(_req, timeout=6.0):
+            return self._mock_resp(catalog_payload)
+
+        res = sp.fetch_live_model_prices(
+            [
+                "Gemini Helium (XHigh)",
+                "Gemini 5 Krypton (Max)",
+                "Claude Opus 6.0 (Thinking)",
+                "Super Alpha (High)",
+                "Nebula 4 Core (Low)",
+            ],
+            opener=fake_opener,
+        )
+        self.assertEqual(res["matched_count"], 5)
+        self.assertEqual(
+            res["prices"]["Gemini Helium (XHigh)"],
+            {"input": 1.5, "cache": 0.075, "output": 7.5, "remote_id": "google/gemini-helium"},
+        )
+        self.assertEqual(res["prices"]["Gemini 5 Krypton (Max)"]["remote_id"], "google/gemini-5-krypton")
+        self.assertEqual(res["prices"]["Claude Opus 6.0 (Thinking)"]["remote_id"], "anthropic/claude-6-0-opus")
+        # L3 display-name fallback skips `:batch` variant and matches canonical entry without leaking `name`
+        self.assertEqual(
+            res["prices"]["Super Alpha (High)"],
+            {"input": 3.0, "cache": 0.3, "output": 12.0, "remote_id": "acme/super-alpha-v1"},
+        )
+        # L3 versionless equivalence matches `Nebula 4 Core (Low)` -> `Acme: Nebula Core`
+        self.assertEqual(res["prices"]["Nebula 4 Core (Low)"]["remote_id"], "acme/nebula-custom-id")

@@ -13,6 +13,7 @@ from typing import Any, Iterator
 from collector.core.constants import DB_FILENAME
 from collector.core.records import log_stderr
 from collector.core.sqlite_io import fsync_file, replace_file_with_retry
+from collector.storage.sqlite_schema import cleanup_sqlite_sidecars
 
 _SNAPSHOT_FILES = (DB_FILENAME,)
 _PENDING_SNAPSHOT = ".collect-publish"
@@ -131,7 +132,11 @@ def _rollback_single_file(
     if previous.exists():
         restore = scratch_dir / name
         _link_or_copy(previous, restore)
+        if name.endswith(".sqlite"):
+            cleanup_sqlite_sidecars(target)
         do_replace(restore, target)
+        if name.endswith(".sqlite"):
+            cleanup_sqlite_sidecars(target)
         return
     if name not in manifest:
         return
@@ -208,7 +213,12 @@ def publish_snapshot(
     do_replace(snapshot, pending)
     try:
         for name in snapshot_files:
-            do_replace(pending / "incoming" / name, out_dir / name)
+            target = out_dir / name
+            if name.endswith(".sqlite"):
+                cleanup_sqlite_sidecars(target)
+            do_replace(pending / "incoming" / name, target)
+            if name.endswith(".sqlite"):
+                cleanup_sqlite_sidecars(target)
         do_replace(pending, scratch_dir / "retired")
     except BaseException:
         if rollback_fn is not None:

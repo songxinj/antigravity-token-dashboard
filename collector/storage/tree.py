@@ -92,8 +92,11 @@ def _build_conversation_tree(conversations: list[dict[str, Any]]) -> dict[str, A
 
     descendants: list[list[int]] = [[] for _ in range(n)]
     for d in range(n):
-        if root[d] != d:
-            descendants[root[d]].append(d)
+        # Propagate each node up the cycle-free parent chain so intermediate subagents also track their subtrees.
+        anc = parent_idx[d]
+        while anc != -1:
+            descendants[anc].append(d)
+            anc = parent_idx[anc]
 
     return {
         "is_subagent": is_subagent,

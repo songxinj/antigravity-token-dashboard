@@ -36,7 +36,7 @@ body::before {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: -1;
+  z-index: var(--z-bg);
   pointer-events: none;
   background: var(--aurora);
 }
@@ -46,7 +46,7 @@ body::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: -1;
+  z-index: var(--z-bg);
   pointer-events: none;
   background-image: radial-gradient(circle, var(--grid-pattern-color) 1px, transparent 1px);
   background-size: 24px 24px;
@@ -59,8 +59,8 @@ body::after {
   color: var(--text);
 }
 
-/* 细窄低调的滚动条，避免系统默认粗滚动条破坏深色界面 */
-* {
+/* 细窄低调的滚动条（挂在 :root 靠继承生效，避免通配符匹配所有 SVG/DOM 节点） */
+:root {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -115,14 +115,13 @@ select {
   border: 0;
 }
 
-/* 统一键盘焦点样式（.seg-btn 由 header-filters.css 单独定义柔和焦点环） */
+/* 统一键盘焦点样式（.seg-btn 由 header-filters.css、.drawer-close 由 drawer.css 单独定义柔和焦点环） */
 .btn:focus-visible,
 .select-trigger:focus-visible,
 .date-cal-btn:focus-visible,
 .search-input:focus-visible,
 .search-clear:focus-visible,
 .info-btn:focus-visible,
-.drawer-close:focus-visible,
 .drawer-back:focus-visible,
 .page-btn:focus-visible,
 .link-btn:focus-visible,
@@ -132,13 +131,15 @@ select {
 .cal-ym-btn:focus-visible,
 .custom-checkbox:focus-visible,
 .ws-tile:focus-visible,
+.heat-band:focus-visible,
 .qnav-btn:focus-visible,
 .qnav-top-btn:focus-visible,
 .pricing-input:focus-visible,
 .pricing-rate-input:focus-visible,
 .pricing-search-input:focus-visible,
 .drawer-sub-row:focus-visible,
-.conv-table th.sortable:focus-visible {
+.conv-table th.sortable:focus-visible,
+svg [role="button"][tabindex="0"]:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -170,7 +171,10 @@ select {
 }
 
 .card {
-  background: var(--glass-bg);
+  background:
+    radial-gradient(ellipse 80% 95% at 0 0, color-mix(in srgb, var(--accent) var(--tint, 3%), transparent), transparent 80%),
+    radial-gradient(ellipse 75% 90% at 100% 100%, color-mix(in srgb, var(--c-input) var(--edge-tint, 3%), transparent), transparent 82%),
+    var(--glass-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);

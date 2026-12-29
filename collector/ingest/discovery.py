@@ -49,21 +49,30 @@ def _stat_entry_from_direntry(entry: Any) -> os.stat_result | None:
         return None
 
 
-def _live_stat_batch(
+def _live_stat_batch_detailed(
     items: list[tuple[str, str]],
     *,
     allow_transient_skip: bool,
     stat_fn: Callable[..., os.stat_result],
     sleep_fn: Callable[[float], None],
-) -> dict[str, tuple[int, int]]:
-    def _run_chunk(sub: list[tuple[str, str]]) -> list[tuple[str, int, int]]:
-        res: list[tuple[str, int, int]] = []
+) -> tuple[dict[str, tuple[int, int]], set[str]]:
+    """Live-stat items returning `(stats_by_cid, missing_cids)`; transient locks degrade per file."""
+    def _run_chunk(sub: list[tuple[str, str]]) -> list[tuple[str, int, int, bool]]:
+        res: list[tuple[str, int, int, bool]] = []
         for cid, path_str in sub:
-            st = _stat_entry_safe(
-                path_str, allow_transient_skip=allow_transient_skip, stat_fn=stat_fn, sleep_fn=sleep_fn
-            )
-            if st is not None and stat.S_ISREG(st.st_mode):
-                res.append((cid, int(st.st_mtime_ns), int(st.st_size)))
+            try:
+                st = _stat_entry_safe(
+                    path_str, allow_transient_skip=allow_transient_skip, stat_fn=stat_fn, sleep_fn=sleep_fn
+                )
+            except OSError as exc:
+                log_stderr(f"[警告] 读取会话文件状态失败 ({path_str}: {exc})，保留旧状态/跳过")
+                continue
+            if st is None:
+                res.append((cid, 0, 0, True))
+            elif stat.S_ISREG(st.st_mode):
+                res.append((cid, int(st.st_mtime_ns), int(st.st_size), False))
+            else:
+                res.append((cid, 0, 0, True))
         return res
 
     if len(items) >= _PARALLEL_STAT_THRESHOLD and stat_fn is os.stat:
@@ -73,7 +82,22 @@ def _live_stat_batch(
             rows = [row for part in pool.map(_run_chunk, chunks) for row in part]
     else:
         rows = _run_chunk(items)
-    return {cid: (mt, sz) for cid, mt, sz in rows}
+    stats = {cid: (mt, sz) for cid, mt, sz, is_missing in rows if not is_missing}
+    missing = {cid for cid, _mt, _sz, is_missing in rows if is_missing}
+    return stats, missing
+
+
+def _live_stat_batch(
+    items: list[tuple[str, str]],
+    *,
+    allow_transient_skip: bool,
+    stat_fn: Callable[..., os.stat_result],
+    sleep_fn: Callable[[float], None],
+) -> dict[str, tuple[int, int]]:
+    stats, _missing = _live_stat_batch_detailed(
+        items, allow_transient_skip=allow_transient_skip, stat_fn=stat_fn, sleep_fn=sleep_fn
+    )
+    return stats
 
 
 def _stat_db_entry(
@@ -86,7 +110,11 @@ def _stat_db_entry(
     # Windows FindNextFileW DirEntry.stat() is exact for closed archived DBs (12-22x faster).
     st = _stat_entry_from_direntry(entry) if (use_direntry and hasattr(entry, "stat")) else None
     if st is None:
-        st = _stat_entry_safe(entry.path, allow_transient_skip=False, stat_fn=stat_fn, sleep_fn=sleep_fn)
+        try:
+            st = _stat_entry_safe(entry.path, allow_transient_skip=False, stat_fn=stat_fn, sleep_fn=sleep_fn)
+        except OSError as exc:
+            log_stderr(f"[警告] 读取会话库状态失败 ({entry.path}: {exc})，已跳过")
+            return None
     if st is None or not stat.S_ISREG(st.st_mode):
         return None
     return Path(entry.path), int(st.st_mtime_ns), int(st.st_size)
@@ -165,9 +193,11 @@ def _refresh_active_db_stats(
             refresh_targets.append((cid, str(db_path)))
     if not refresh_targets:
         return
-    refreshed = _live_stat_batch(
+    refreshed, missing = _live_stat_batch_detailed(
         refresh_targets, allow_transient_skip=False, stat_fn=stat_fn, sleep_fn=sleep_fn
     )
+    for cid in missing:
+        db_files.pop(cid, None)
     for cid, (mt, sz) in refreshed.items():
         db_files[cid] = (db_files[cid][0], mt, sz)
 

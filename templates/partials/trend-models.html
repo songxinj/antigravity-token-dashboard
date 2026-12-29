@@ -1,10 +1,17 @@
 <!-- 核心分析图表 -->
 <section class="charts-grid charts-grid-a" id="trendSection" aria-label="用量趋势与模型占比">
-  <article class="chart-card card trend-card">
+  <article class="chart-card card trend-card" id="trendCard">
     <div class="chart-header">
-      <div>
-        <h2 class="chart-title" id="trendTitle">每日 Token 趋势</h2>
-        <p class="chart-sub" id="trendSub">按本地自然日堆叠展示输入、缓存读取与输出</p>
+      <div class="chart-title-wrap">
+        <span class="card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19h16M7 16v-5M12 16V7M17 16v-8" />
+          </svg>
+        </span>
+        <div class="chart-title-text">
+          <h2 class="chart-title" id="trendTitle">每日 Token 趋势</h2>
+          <p class="chart-sub" id="trendSub">按本地自然日堆叠展示输入、缓存读取与输出</p>
+        </div>
       </div>
       <div class="chart-header-tools">
         <div class="trend-legend" id="trendLegend" aria-label="图例">
@@ -19,15 +26,72 @@
       </div>
     </div>
     <div class="chart-body" id="chartTrend"></div>
+    <div class="panel-empty is-compact" id="trendEmpty" hidden>
+      <div class="panel-empty-visual" aria-hidden="true">
+        <span class="panel-empty-ring"></span>
+        <span class="panel-empty-badge">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19h16M7 16v-5M12 16V7M17 16v-8" />
+          </svg>
+        </span>
+      </div>
+      <h3 class="panel-empty-title" id="trendEmptyTitle">当前筛选范围内暂无趋势数据</h3>
+      <p class="panel-empty-desc" id="trendEmptyDesc">所选时间、模型或工作区下暂无 Token 消耗，调整筛选范围或产生对话后将自动绘制走势。</p>
+      <div class="panel-empty-dims" aria-hidden="true">
+        <span class="panel-empty-dim">输入 / 缓存 / 输出堆叠</span>
+        <span class="panel-empty-dim">分时与累计视图</span>
+      </div>
+      <div class="panel-empty-actions" hidden>
+        <button type="button" class="panel-empty-btn is-primary" data-empty-action="all-time" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>查看全部时段</span>
+        </button>
+        <button type="button" class="panel-empty-btn" data-empty-action="reset-scope" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>恢复全部模型与工作区</span>
+        </button>
+      </div>
+    </div>
   </article>
 
-  <article class="chart-card card donut-card">
+  <article class="chart-card card donut-card" id="donutCard">
     <div class="chart-header">
-      <div>
-        <h2 class="chart-title">模型用量占比</h2>
-        <p class="chart-sub" id="modelsSub">各模型总 Token 分布</p>
+      <div class="chart-title-wrap">
+        <span class="card-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-9-9v9z" />
+            <path d="M12 3a9 9 0 0 1 9 9h-9z" />
+          </svg>
+        </span>
+        <div class="chart-title-text">
+          <h2 class="chart-title">模型用量占比</h2>
+          <p class="chart-sub" id="modelsSub">各模型总 Token 分布</p>
+        </div>
       </div>
     </div>
     <div class="chart-body" id="chartModels"></div>
+    <div class="panel-empty is-compact" id="modelsEmpty" hidden>
+      <div class="panel-empty-visual" aria-hidden="true">
+        <span class="panel-empty-ring"></span>
+        <span class="panel-empty-badge">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-9-9v9z" />
+            <path d="M12 3a9 9 0 0 1 9 9h-9z" />
+          </svg>
+        </span>
+      </div>
+      <h3 class="panel-empty-title" id="modelsEmptyTitle">暂无模型用量分布</h3>
+      <p class="panel-empty-desc" id="modelsEmptyDesc">当前筛选范围内暂无模型调用，产生记录后将按模型拆分占比与费用。</p>
+      <div class="panel-empty-dims" aria-hidden="true">
+        <span class="panel-empty-dim">按模型汇总占比</span>
+        <span class="panel-empty-dim">点击扇区快速筛选</span>
+      </div>
+      <div class="panel-empty-actions" hidden>
+        <button type="button" class="panel-empty-btn is-primary" data-empty-action="reset-scope" hidden>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>恢复全部模型与工作区</span>
+        </button>
+      </div>
+    </div>
   </article>
 </section>

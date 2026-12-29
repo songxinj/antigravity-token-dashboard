@@ -56,6 +56,14 @@ class _CompatRuntime(CollectRuntime):
     def base_dir(self, _value: Path) -> None:
         pass
 
+    @property
+    def collect_path(self) -> Path:  # type: ignore[override]
+        return COLLECT_PATH
+
+    @collect_path.setter
+    def collect_path(self, _value: Path) -> None:
+        pass
+
     def get_module_and_sig(self) -> tuple[Any, tuple[tuple[str, int, int], ...] | None]:
         return _get_module_and_sig()
 
@@ -114,7 +122,6 @@ def _sync_module_globals(new_mod: Any, new_sig: tuple[tuple[str, int, int], ...]
 
 def _get_run_collect(*, sleep_fn: Any = time.sleep) -> Any:
     """Hot-reload `collect.py` + `collector/**/*.py` atomically and return `run_collect`."""
-    _RUNTIME.collect_path = COLLECT_PATH
     _RUNTIME.collect_module = _COLLECT_MODULE
     _RUNTIME.collect_stat_sig = _COLLECT_STAT_SIG
     return CollectRuntime.get_run_collect(_RUNTIME, sleep_fn=sleep_fn, on_swap=_sync_module_globals)
@@ -214,26 +221,67 @@ def _run_startup_sync(httpd: DashboardHTTPServer, args: argparse.Namespace) -> b
     return True
 
 
+def _try_open_wsl_browser(url: str) -> bool:
+    if not (os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP")):
+        return False
+    for opener in ("wslview", "explorer.exe"):
+        exe = shutil.which(opener)
+        if exe:
+            subprocess.Popen(
+                [exe, url],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return True
+    return False
+
+
 def _open_browser_quietly(url: str) -> None:
     try:
-        if sys.platform.startswith(("linux", "freebsd", "openbsd")):
-            has_gui = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-            if not has_gui:
-                if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
-                    for wsl_opener in ("wslview", "explorer.exe"):
-                        exe = shutil.which(wsl_opener)
-                        if exe:
-                            subprocess.Popen(
-                                [exe, url],
-                                stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
-                            )
-                            return
-                return
+        is_unix = sys.platform.startswith(("linux", "freebsd", "openbsd"))
+        has_gui = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if is_unix and not has_gui:
+            _try_open_wsl_browser(url)
+            return
         webbrowser.open(url)
     except Exception:
         pass
+
+
+def _serve_with_startup_sync(httpd: DashboardHTTPServer, args: argparse.Namespace) -> int:
+    """Answer `/api/health` immediately during `--sync-on-start` so concurrent probes never false-fail."""
+    httpd.startup_syncing = bool(args.sync_on_start)
+    serve_thread = threading.Thread(
+        target=httpd.serve_forever,
+        kwargs={"poll_interval": 0.1},
+        name="dashboard-http-accept",
+        daemon=True,
+    )
+    serve_thread.start()
+    try:
+        if args.sync_on_start:
+            if not _run_startup_sync(httpd, args):
+                return 1
+            httpd.startup_syncing = False
+
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        _safe_print(f"Antigravity Token Dashboard 本地服务已启动: {url}")
+        _safe_print("按 Ctrl+C 或关闭窗口停止服务。")
+        if not args.no_browser:
+            timer = threading.Timer(0.25, lambda: _open_browser_quietly(url))
+            timer.daemon = True
+            timer.start()
+        while serve_thread.is_alive():
+            serve_thread.join(timeout=0.25)
+    except KeyboardInterrupt:
+        _safe_print("\n正在停止本地服务...")
+    finally:
+        httpd.startup_syncing = False
+        httpd.shutdown()
+        serve_thread.join(timeout=2.0)
+        httpd.server_close()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -255,25 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, OverflowError, ValueError) as exc:
         _safe_print(f"[错误] 无法监听 127.0.0.1:{args.port}（端口可能已被占用）: {exc}", file=sys.stderr)
         return 1
-
-    if args.sync_on_start and not _run_startup_sync(httpd, args):
-        httpd.server_close()
-        return 1
-
-    url = f"http://127.0.0.1:{httpd.server_address[1]}/"
-    _safe_print(f"Antigravity Token Dashboard 本地服务已启动: {url}")
-    _safe_print("按 Ctrl+C 或关闭窗口停止服务。")
-    if not args.no_browser:
-        timer = threading.Timer(0.25, lambda: _open_browser_quietly(url))
-        timer.daemon = True
-        timer.start()
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        _safe_print("\n正在停止本地服务...")
-    finally:
-        httpd.server_close()
-    return 0
+    return _serve_with_startup_sync(httpd, args)
 
 
 if __name__ == "__main__":

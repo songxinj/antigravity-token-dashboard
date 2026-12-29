@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -19,32 +20,77 @@ from collector.storage.sqlite_inc_plan import (
     assign_stable_ids,
     plan_conv_mutations,
 )
+from collector.storage.sqlite_schema import (
+    CONV_COLS_SQL,
+    CONV_COL_IDX,
+    CONV_UPSERT_SQL,
+    MAX_STABLE_CONV_IDX,
+    MAX_STABLE_MODEL_IDX,
+    MODEL_INSERT_SQL,
+    RECORD_INSERT_SQL,
+    TOOL_CALL_INSERT_SQL,
+    TOOL_INSERT_SQL,
+    WORKSPACE_INSERT_SQL,
+    rollback_sqlite_quietly,
+)
 from collector.storage.tree import _resolve_root_workspaces
 
-_MAX_STABLE_CONV_IDX = 10_000_000
-_MAX_STABLE_MODEL_IDX = 4000
-_CONV_COLS = (
-    "idx, id, id_lower, title, title_lower, workspace, workspace_lower, "
-    "workspace_path, parent, agent, user_msgs, first_ts, last_ts, "
-    "ctx_limit, compactions, is_subagent, root_idx, root_id, depth, "
-    "descendant_count, cur_ctx, peak_ctx, just_compacted, compaction_tokens, "
-    "sub_max_peak_ctx, orphan, parent_idx, has_regular, all_peak_ctx, "
-    "total_user_msgs, search_text, max_ctx_pct"
-)
-_UPSERT_CONV_SQL = f"INSERT OR REPLACE INTO conversations ({_CONV_COLS}) VALUES ({','.join('?' for _ in range(32))})"
+_MAX_STABLE_CONV_IDX = MAX_STABLE_CONV_IDX
+_MAX_STABLE_MODEL_IDX = MAX_STABLE_MODEL_IDX
+_CONV_COLS = CONV_COLS_SQL
+_UPSERT_CONV_SQL = CONV_UPSERT_SQL
+_CID_COL_IDX = CONV_COL_IDX["id"]
 
 
-def can_incremental_update(db_path: Path, *, use_cache: bool, delta_count: int, total_convs: int) -> bool:
-    """Return True iff `db_path` is a healthy v3 DB eligible for fast incremental UPSERT."""
+def _meta_matches_baseline(
+    meta: dict[str, str],
+    *,
+    expected_root: str | None,
+    expected_data_version: str | None,
+    expected_content_version: str | None,
+) -> bool:
+    if meta.get("schema_version") != str(DB_SCHEMA_VERSION):
+        return False
+    if expected_root is not None and os.path.normcase(meta.get("root", "")) != os.path.normcase(expected_root):
+        return False
+    if expected_data_version and meta.get("data_version") != expected_data_version:
+        return False
+    if expected_content_version:
+        db_cv = meta.get("content_version") or meta.get("data_version") or ""
+        if db_cv != expected_content_version:
+            return False
+    return True
+
+
+def can_incremental_update(
+    db_path: Path,
+    *,
+    use_cache: bool,
+    delta_count: int,
+    total_convs: int,
+    expected_root: str | None = None,
+    expected_data_version: str | None = None,
+    expected_content_version: str | None = None,
+    expected_db_fp: list[int] | None = None,
+    actual_db_fp: list[int] | None = None,
+) -> bool:
+    """Return True iff `db_path` is a healthy v3 DB aligned with cache baseline for incremental UPSERT."""
     if not use_cache or total_convs <= 0 or not db_path.is_file():
         return False
     if delta_count > max(100, total_convs // 4):
+        return False
+    if expected_db_fp is not None and actual_db_fp is not None and actual_db_fp != expected_db_fp:
         return False
     conn: sqlite3.Connection | None = None
     try:
         conn = connect_dashboard_ro_with_retry(db_path)
         meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM meta").fetchall()}
-        if meta.get("schema_version") != str(DB_SCHEMA_VERSION):
+        if not _meta_matches_baseline(
+            meta,
+            expected_root=expected_root,
+            expected_data_version=expected_data_version,
+            expected_content_version=expected_content_version,
+        ):
             return False
         max_c = int(conn.execute("SELECT COALESCE(MAX(idx), -1) FROM conversations").fetchone()[0])
         max_m = int(conn.execute("SELECT COALESCE(MAX(idx), -1) FROM models").fetchone()[0])
@@ -89,8 +135,8 @@ def _write_delta_tables(
     new_recs: list[tuple[Any, ...]] = []
     new_tcs: list[tuple[Any, ...]] = []
     for _, db_idx, db_root_idx, ws, ext in dirty_items:
-        for ts, model, inp, cch, out_tok, dur, kind in _filter_and_sort_records(ext.raw_records, valid_upper):
-            new_recs.append((next_rec_seq, ts, db_idx, db_root_idx, model_map[model], ws, inp, cch, out_tok, dur, kind))
+        for ts, model, inp, cch, out_tok, dur, kind, ttft in _filter_and_sort_records(ext.raw_records, valid_upper):
+            new_recs.append((next_rec_seq, ts, db_idx, db_root_idx, model_map[model], ws, inp, cch, out_tok, dur, kind, ttft))
             next_rec_seq += 1
         sorted_tcs, _, _ = _filter_and_sort_tools(ext.raw_tools, valid_upper, {})
         for ts, model, tool, dur, st, inp, cch, out_tok in sorted_tcs:
@@ -104,15 +150,9 @@ def _write_delta_tables(
     if deleted_idxs:
         conn.executemany("DELETE FROM conversations WHERE idx = ?", [(x,) for x in deleted_idxs])
     if new_recs:
-        conn.executemany(
-            "INSERT INTO records (seq, ts, conv_idx, root_idx, model_idx, workspace, "
-            "input_tokens, cache_read_tokens, output_tokens, dur_s, kind) VALUES (?,?,?,?,?,?,?,?,?,?,?)", new_recs,
-        )
+        conn.executemany(RECORD_INSERT_SQL, new_recs)
     if new_tcs:
-        conn.executemany(
-            "INSERT INTO tool_calls (seq, ts, conv_idx, root_idx, model_idx, workspace, "
-            "tool_idx, dur_s, status, input_tokens, cache_read_tokens, output_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", new_tcs,
-        )
+        conn.executemany(TOOL_CALL_INSERT_SQL, new_tcs)
     if ws_root_updates:
         conn.executemany("UPDATE records SET root_idx = ?, workspace = ? WHERE conv_idx = ?", ws_root_updates)
         conn.executemany("UPDATE tool_calls SET root_idx = ?, workspace = ? WHERE conv_idx = ?", ws_root_updates)
@@ -137,22 +177,25 @@ def _write_summary_tables(
     main_c, sub_c, tot_r, tot_tc, min_ts, max_ts = counts
     conn.execute("DELETE FROM models")
     conn.executemany(
-        "INSERT INTO models (idx, name, name_lower, total_tokens, total_requests) VALUES (?,?,?,?,?)",
+        MODEL_INSERT_SQL,
         [(model_map[n], n, n.lower(), min(v[0], _MAX_SQLITE_INT64), v[1]) for n, v in model_agg.items()],
     )
     conn.execute("DELETE FROM tools")
     conn.executemany(
-        "INSERT INTO tools (idx, name, name_lower, total_calls, total_tokens, total_dur_s) VALUES (?,?,?,?,?,?)",
+        TOOL_INSERT_SQL,
         [(tool_map[n], n, n.lower(), v[0], min(v[1], _MAX_SQLITE_INT64), round(v[2], 2)) for n, v in tool_agg.items()],
     )
     conn.execute("DELETE FROM workspaces")
-    conn.executemany(
-        "INSERT INTO workspaces (name, name_lower, workspace_path, rec_count, conv_count, total_tokens) VALUES (?,?,?,?,?,?)",
-        ws_rows,
-    )
+    conn.executemany(WORKSPACE_INSERT_SQL, ws_rows)
     total_rows = tot_r + tot_tc
-    pending = int(existing_meta.get("pending_analyze_delta") or 0) + delta_rows
-    prev_an = int(existing_meta.get("analyze_row_count") or 0)
+    try:
+        pending = max(0, int(existing_meta.get("pending_analyze_delta") or 0)) + delta_rows
+    except (TypeError, ValueError):
+        pending = delta_rows
+    try:
+        prev_an = max(0, int(existing_meta.get("analyze_row_count") or 0))
+    except (TypeError, ValueError):
+        prev_an = 0
     need_analyze = prev_an == 0 or pending >= max(1000, total_rows // 10)
     meta_rows = [
         ("schema_version", str(DB_SCHEMA_VERSION)), ("data_version", str(meta_info["data_version"])),
@@ -181,7 +224,7 @@ def _run_tx_body(
 ) -> bool:
     conn.execute("BEGIN IMMEDIATE")
     ex_meta = {str(k): str(v) for k, v in conn.execute("SELECT key, value FROM meta").fetchall()}
-    ex_convs = {str(r[1]): r for r in conn.execute(f"SELECT {_CONV_COLS} FROM conversations").fetchall()}
+    ex_convs = {str(r[_CID_COL_IDX]): r for r in conn.execute(f"SELECT {_CONV_COLS} FROM conversations").fetchall()}
     ex_models = {str(r[0]): int(r[1]) for r in conn.execute("SELECT name, idx FROM models").fetchall()}
     ex_tools = {str(r[0]): int(r[1]) for r in conn.execute("SELECT name, idx FROM tools").fetchall()}
     conv_ws, conv_ws_path = _resolve_root_workspaces(conv_dicts, tree["root"])
@@ -208,12 +251,7 @@ def _run_tx_body(
 
 
 def _rollback_quietly(conn: sqlite3.Connection | None) -> None:
-    if conn is None:
-        return
-    try:
-        conn.execute("ROLLBACK")
-    except sqlite3.Error:
-        pass
+    rollback_sqlite_quietly(conn)
 
 
 def apply_sqlite_incremental(

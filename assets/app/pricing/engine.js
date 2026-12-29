@@ -4,9 +4,17 @@
   var App = global.AgyApp = global.AgyApp || {};
   var state = App.state;
 
-  var TIER_SUFFIX_RE = /\s*\((XHigh|High|Medium|Low|Thinking)\)\s*$/i;
-  var TIER_CANONICAL = { xhigh: 'XHigh', high: 'High', medium: 'Medium', low: 'Low', thinking: 'Thinking' };
-  var TIER_ORDER = { XHigh: 1, High: 2, Medium: 3, Low: 4, Thinking: 5 };
+  var TIER_PAREN_RE = /\s*\((XHigh|Extra|High|Medium|Low|Minimal|None|Max|Thinking|Tiered)\)\s*$/i;
+  var TIER_WORD_RE = /\s+(Tiered)\s*$/i;
+  var TIER_SLUG_RE = /-(xhigh|extra|high|medium|low|minimal|none|max|thinking|tiered)$/i;
+  var TIER_CANONICAL = {
+    xhigh: 'XHigh', extra: 'Extra', high: 'High', medium: 'Medium', low: 'Low',
+    minimal: 'Minimal', none: 'None', max: 'Max', thinking: 'Thinking', tiered: 'Tiered'
+  };
+  var TIER_ORDER = {
+    Max: 1, XHigh: 2, Extra: 3, High: 4, Medium: 5,
+    Low: 6, Minimal: 7, None: 8, Thinking: 9, Tiered: 10
+  };
 
   var compiledDefaultRules = null;
 
@@ -59,36 +67,52 @@
     return compiledDefaultRules;
   }
 
+  var ORCHESTRATOR_RE = /^orchestrator\s*\(([^)]+)\)\s*$/i;
+  var ORCHESTRATOR_GEMINI4 = {
+    neon: 'Gemini 4 Neon',
+    argon: 'Gemini 4 Argon',
+    carbon: 'Gemini 4 Carbon',
+    hydrogen: 'Gemini 4 Hydrogen'
+  };
+  var HIDDEN_PRICING_FAMILIES = {
+    '未记录模型 (旧日志)': true,
+    '未知模型': true,
+    'unknown': true
+  };
+
+  function isHiddenPricingFamily(familyName) {
+    return Boolean(HIDDEN_PRICING_FAMILIES[String(familyName || '').trim()]);
+  }
+
+  function resolveOrchestratorFamily(name) {
+    var om = ORCHESTRATOR_RE.exec(name);
+    if (!om) return name;
+    var inner = om[1].trim();
+    if (!inner) return name;
+    var low = inner.toLowerCase();
+    if (hasOwn(ORCHESTRATOR_GEMINI4, low)) return ORCHESTRATOR_GEMINI4[low];
+    return /^gemini\b/i.test(inner) ? inner : ('Gemini ' + inner);
+  }
+
   function parsePricingFamily(modelName) {
     var raw = String(modelName || 'unknown').trim();
     var tiers = [];
     var name = raw;
-    var m = TIER_SUFFIX_RE.exec(name);
-    if (m) {
-      tiers.push(TIER_CANONICAL[m[1].toLowerCase()] || m[1]);
-      name = name.slice(0, m.index).trim();
+    while (name) {
+      var m = TIER_PAREN_RE.exec(name) || TIER_WORD_RE.exec(name) || TIER_SLUG_RE.exec(name);
+      if (!m) break;
+      var candidate = name.slice(0, m.index).trim();
+      if (!candidate) break;
+      var tier = TIER_CANONICAL[m[1].toLowerCase()] || m[1];
+      if (tiers.indexOf(tier) === -1) tiers.push(tier);
+      name = candidate;
     }
-    return { family: name || raw, tiers: tiers };
+    var resolved = resolveOrchestratorFamily(name || raw);
+    return { family: resolved, tiers: tiers };
   }
 
   function getPricingFamily(modelName) {
     return parsePricingFamily(modelName).family;
-  }
-
-  function getFallbackBuiltinPrice(s) {
-    if (/claude/.test(s) && /opus/.test(s) && /5\.5/.test(s)) return { input: 4.00, cache: 0.20, output: 20.00, isFallback: false };
-    if (/claude/.test(s) && /sonnet/.test(s) && /5\.5/.test(s)) return { input: 2.00, cache: 0.10, output: 10.00, isFallback: false };
-    if (/claude/.test(s) && /opus/.test(s)) return { input: 5.00, cache: 0.50, output: 25.00, isFallback: false };
-    if (/claude/.test(s) && /sonnet/.test(s)) return { input: 3.00, cache: 0.30, output: 15.00, isFallback: false };
-    if (/\bneon\b/.test(s)) return { input: 3.00, cache: 0.15, output: 15.00, isFallback: false };
-    if (/hydrogen/.test(s)) return { input: 1.50, cache: 0.075, output: 7.50, isFallback: false };
-    if (/\bargon\b/.test(s) || /\bcarbon\b/.test(s)) return { input: 2.00, cache: 0.10, output: 10.00, isFallback: false };
-    if (/browser\s*subagent/.test(s)) return { input: 0.75, cache: 0.075, output: 3.75, isFallback: false };
-    if (/context\s*compaction/.test(s)) return { input: 0.75, cache: 0.075, output: 3.75, isFallback: true };
-    if (/gemini/.test(s) && /\bflash\b/.test(s)) return { input: 0.75, cache: 0.075, output: 3.75, isFallback: false };
-    if (/gemini/.test(s) && /3\.1/.test(s) && /\bpro\b/.test(s)) return { input: 2.00, cache: 0.20, output: 12.00, isFallback: false };
-    if (/gpt-?oss/.test(s) && /120b/.test(s)) return { input: 0.15, cache: 0.075, output: 0.60, isFallback: false };
-    return { input: 1.00, cache: 0.10, output: 6.00, isFallback: true };
   }
 
   function getDefaultModelPrice(modelName) {
@@ -97,10 +121,9 @@
     if (rules.length > 0) {
       var hit = matchCompiledRules(rules, s);
       if (hit) return { input: hit.input, cache: hit.cache, output: hit.output, isFallback: hit.isFallback };
-      var fb = (App.PRICING_CATALOG && App.PRICING_CATALOG.fallbackPrice) || { input: 1.00, cache: 0.10, output: 6.00, isFallback: true };
-      return { input: fb.input, cache: fb.cache, output: fb.output, isFallback: Boolean(fb.isFallback) };
     }
-    return getFallbackBuiltinPrice(s);
+    var fb = (App.PRICING_CATALOG && App.PRICING_CATALOG.fallbackPrice) || { input: 1.00, cache: 0.10, output: 6.00, isFallback: true };
+    return { input: fb.input, cache: fb.cache, output: fb.output, isFallback: Boolean(fb.isFallback) };
   }
 
   function parseNonNegFinite(val) {
@@ -112,7 +135,7 @@
 
   function sanitizePriceNum(val, fallback) {
     var n = parseNonNegFinite(val);
-    return n !== null ? n : fallback;
+    return (n !== null && n < 100000) ? Number(n.toFixed(6)) : fallback;
   }
 
   // Round to 4 decimals BEFORE checking > 0 so tiny values (< 0.00005) never coerce to a 0 exchange rate
@@ -165,11 +188,12 @@
 
   function sanitizePricingConfigObject(parsed) {
     var defaultRate = (App.PRICING_CATALOG && App.PRICING_CATALOG.defaultUsdCnyRate) || App.DEFAULT_USD_CNY_RATE;
-    var cfg = { currency: 'USD', rate: defaultRate, overrides: Object.create(null), live: null, autoSync: false };
+    var cfg = { currency: 'USD', rate: defaultRate, rateCustom: false, overrides: Object.create(null), live: null, autoSync: false };
     if (!parsed || typeof parsed !== 'object') return cfg;
     if (parsed.currency === 'CNY' || parsed.currency === 'USD') cfg.currency = parsed.currency;
     var r = sanitizeRateNum(parsed.rate);
     if (r !== null) cfg.rate = r;
+    if (typeof parsed.rateCustom === 'boolean') cfg.rateCustom = parsed.rateCustom;
     if (typeof parsed.autoSync === 'boolean') cfg.autoSync = parsed.autoSync;
     cfg.live = sanitizeLivePricing(parsed.live);
     if (parsed.overrides && typeof parsed.overrides === 'object') {
@@ -232,15 +256,18 @@
   }
 
   function calcModelCostUsd(inp, cache, out, price) {
-    var inCost = (inp / 1e6) * price.input;
-    var cacheCost = (cache / 1e6) * price.cache;
-    var outCost = (out / 1e6) * price.output;
+    var safeInp = Math.max(0, Number(inp) || 0);
+    var safeCache = Math.max(0, Number(cache) || 0);
+    var safeOut = Math.max(0, Number(out) || 0);
+    var inCost = (safeInp / 1e6) * price.input;
+    var cacheCost = (safeCache / 1e6) * price.cache;
+    var outCost = (safeOut / 1e6) * price.output;
     return {
       input: inCost,
       cache: cacheCost,
       output: outCost,
       total: inCost + cacheCost + outCost,
-      saved: (cache / 1e6) * Math.max(0, price.input - price.cache)
+      saved: (safeCache / 1e6) * Math.max(0, price.input - price.cache)
     };
   }
 
@@ -311,23 +338,20 @@
     return String(Number(v.toFixed(6)));
   }
 
-  App.TIER_SUFFIX_RE = TIER_SUFFIX_RE;
-  App.TIER_CANONICAL = TIER_CANONICAL;
   App.TIER_ORDER = TIER_ORDER;
   App.hasOwnPricingKey = hasOwn;
   App.parsePricingFamily = parsePricingFamily;
   App.getPricingFamily = getPricingFamily;
+  App.isHiddenPricingFamily = isHiddenPricingFamily;
   App.getDefaultModelPrice = getDefaultModelPrice;
   App.getBaseModelPrice = getBaseModelPrice;
   App.getEffectiveModelPrice = getEffectiveModelPrice;
-  App.sanitizePriceNum = sanitizePriceNum;
   App.sanitizeRateNum = sanitizeRateNum;
   App.sanitizeLivePricing = sanitizeLivePricing;
   App.sanitizePricingConfigObject = sanitizePricingConfigObject;
   App.calcModelCostUsd = calcModelCostUsd;
   App.computeCostFromModelArrays = computeCostFromModelArrays;
   App.recomputeAggCost = recomputeAggCost;
-  App.formatGroupedMoney = formatGroupedMoney;
   App.fmtMoney = fmtMoney;
   App.formatRateNum = formatRateNum;
   App.formatPriceNum = formatPriceNum;

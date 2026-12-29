@@ -8,6 +8,8 @@
   var costMixSnapshot = null;
   var costMixActiveKey = '';
   var costMixEventsBound = false;
+  var SPARK_COMPACT_BREAKPOINT_PX = 1020;
+  var SPARK_DEFAULT_HEIGHTS = { hero: 76, heroCompact: 72, primary: 39, secondary: 23 };
 
   function updateCostMixHint() {
     if (!dom.costMixHint || !dom.costMixCell) return;
@@ -144,6 +146,25 @@
     setSubText(dom.costSubAvg, '每会话 —');
   }
 
+  function resolvePrevCost(agg, models, prev) {
+    var derived = agg.derived || (agg.derived = {});
+    if (!prev) {
+      derived.prevCost = null;
+      derived.prevCostRef = null;
+      derived.prevCostPricingSeq = -1;
+      return null;
+    }
+    var pricingSeq = typeof App.getPricingMutationSeq === 'function' ? App.getPricingMutationSeq() : 0;
+    if (derived.prevCost && derived.prevCostRef === prev && derived.prevCostPricingSeq === pricingSeq) {
+      return derived.prevCost;
+    }
+    var prevCost = App.computeCostFromModelArrays(models, prev.modelInput, prev.modelCache, prev.modelOutput);
+    derived.prevCost = prevCost;
+    derived.prevCostRef = prev;
+    derived.prevCostPricingSeq = pricingSeq;
+    return prevCost;
+  }
+
   function renderCostSummary(agg) {
     if (!dom.costStrip || !state.raw) return;
     App.syncCurrencyToggleUI();
@@ -155,8 +176,9 @@
     var fmtMoney = App.fmtMoney;
     var setSubText = App.setSubText;
 
+    var derived = agg.derived || (agg.derived = {});
     var cost = App.computeCostFromModelArrays(models, agg.modelInput, agg.modelCache, agg.modelOutput);
-    agg.derived.cost = cost;
+    derived.cost = cost;
     renderCostStripNote();
 
     var totMain = fmtMoney(cost.total, cur);
@@ -166,7 +188,7 @@
     setSubText(dom.costSubTotal, '≈ ' + totAlt, '按当前汇率 1 USD = ' + App.formatRateNum(state.pricing.rate) + ' CNY 换算：' + totAlt);
 
     var prev = agg.prev || null;
-    var prevCost = prev ? App.computeCostFromModelArrays(models, prev.modelInput, prev.modelCache, prev.modelOutput) : null;
+    var prevCost = resolvePrevCost(agg, models, prev);
     App.setVolumeDeltaBadge(dom.costDeltaTotal, cost.total, prevCost ? prevCost.total : 0, prev, function (usd) {
       return fmtMoney(usd, cur);
     });
@@ -232,6 +254,63 @@
     return s;
   }
 
+  function resolveSparkHeights(w) {
+    var vw = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 1400;
+    var heroFallback = vw <= SPARK_COMPACT_BREAKPOINT_PX ? SPARK_DEFAULT_HEIGHTS.heroCompact : SPARK_DEFAULT_HEIGHTS.hero;
+    return {
+      hero: (w && w.sparkHeroH > 0) ? w.sparkHeroH : heroFallback,
+      primary: (w && w.sparkPrimaryH > 0) ? w.sparkPrimaryH : SPARK_DEFAULT_HEIGHTS.primary,
+      secondary: (w && w.sparkSecondaryH > 0) ? w.sparkSecondaryH : SPARK_DEFAULT_HEIGHTS.secondary
+    };
+  }
+
+  function renderSampleTrend(el, values, labels, color, format, width, height, unit) {
+    var start = 0;
+    var end = values.length;
+    while (start < end && values[start] == null) start++;
+    while (end > start && values[end - 1] == null) end--;
+    window.Charts.sparkline(el, {
+      values: values.slice(start, end), labels: labels.slice(start, end),
+      color: color, format: format, unit: unit, connectNulls: true,
+      width: width || undefined, height: height, fillHeight: true
+    });
+  }
+
+  function resolveTtftSparkData(agg, s, keys) {
+    if (Array.isArray(s.ttft) && s.ttft.length) {
+      return { values: s.ttft, labels: keys };
+    }
+    var ttft = agg && agg.ttftTrend;
+    var hasTrend = Boolean(ttft && Array.isArray(ttft.p50) && ttft.p50.length);
+    var values = hasTrend ? ttft.p50 : [];
+    var labels = keys;
+    if (hasTrend) {
+      var tip = Array.isArray(ttft.tooltipLabels) ? ttft.tooltipLabels
+        : (Array.isArray(ttft.tooltip_labels) ? ttft.tooltip_labels : null);
+      if (tip && tip.length === ttft.p50.length) labels = tip;
+      else if (Array.isArray(ttft.labels) && ttft.labels.length === ttft.p50.length) labels = ttft.labels;
+    }
+    return { values: values, labels: labels };
+  }
+
+  function resolveSpeedSparkData(agg, s, keys) {
+    if (Array.isArray(s.speed) && s.speed.length) {
+      return { values: s.speed, labels: keys };
+    }
+    var spdTrend = typeof App.getSpeedTrendData === 'function'
+      ? App.getSpeedTrendData(agg)
+      : (agg && agg.derived ? agg.derived.speedTrend : null);
+    var values = spdTrend && Array.isArray(spdTrend.p50) ? spdTrend.p50 : [];
+    var labels = keys;
+    if (spdTrend) {
+      var tip = Array.isArray(spdTrend.tooltipLabels) ? spdTrend.tooltipLabels
+        : (Array.isArray(spdTrend.tooltip_labels) ? spdTrend.tooltip_labels : null);
+      if (tip && tip.length === values.length) labels = tip;
+      else if (Array.isArray(spdTrend.labels) && spdTrend.labels.length === values.length) labels = spdTrend.labels;
+    }
+    return { values: values, labels: labels };
+  }
+
   function renderSparklines(agg, widths) {
     if (!window.Charts || typeof window.Charts.sparkline !== 'function') return;
     // 严格在任何 DOM 写之前读取宽度，杜绝强制同步回流
@@ -241,34 +320,32 @@
     var keys = s.labels;
     var C = window.Charts;
     var fmt = C.fmt;
-    var hHero = (w && w.sparkHeroH > 0) ? w.sparkHeroH : 64;
-    var hP = (w && w.sparkPrimaryH > 0) ? w.sparkPrimaryH : 40;
-    var hS = (w && w.sparkSecondaryH > 0) ? w.sparkSecondaryH : 30;
+    var heights = resolveSparkHeights(w);
+    var mobile = window.innerWidth <= 640;
+    var hHero = mobile ? 54 : heights.hero;
+    var hP = mobile ? 32 : heights.primary;
+    var hS = heights.secondary;
 
-    C.sparkline(dom.sparkTotal, { values: s.total, labels: keys, color: sem.accent, format: fmt, unit: 'Token', width: w.sparkTotal || undefined, height: hHero });
-    C.sparkline(dom.sparkInput, { values: s.input, labels: keys, color: sem.input, format: fmt, unit: 'Token', width: w.sparkInput || undefined, height: hS });
-    C.sparkline(dom.sparkCache, { values: s.cache, labels: keys, color: sem.cache, format: fmt, unit: 'Token', width: w.sparkCache || undefined, height: hS });
-    C.sparkline(dom.sparkOutput, { values: s.output, labels: keys, color: sem.output, format: fmt, unit: 'Token', width: w.sparkOutput || undefined, height: hS });
-    C.sparkline(dom.sparkRequests, { values: s.req, labels: keys, color: sem.requests, format: fmt, unit: '次', width: w.sparkRequests || undefined, height: hP });
-    C.sparkline(dom.sparkConversations, { values: s.conv, labels: keys, color: sem.convs, format: fmt, unit: '个会话', width: w.sparkConversations || undefined, height: hP });
-    C.sparkline(dom.sparkCacheRate, { values: s.rate, labels: keys, color: sem.rate, format: App.fmtPct, tooltipFormat: App.fmtPct, connectNulls: true, width: w.sparkCacheRate || undefined, height: hP });
-    C.sparkline(dom.sparkAvg, { values: s.avg, labels: keys, color: sem.avg, format: fmt, unit: 'Token', connectNulls: true, width: w.sparkAvg || undefined, height: hS });
+    C.sparkline(dom.sparkTotal, { values: s.total, labels: keys, color: sem.accent, format: fmt, unit: 'Token', width: w.sparkTotal || undefined, height: hHero, fillHeight: true });
+    C.sparkline(dom.sparkInput, { values: s.input, labels: keys, color: sem.input, format: fmt, unit: 'Token', width: w.sparkInput || undefined, height: hS, fillHeight: true });
+    C.sparkline(dom.sparkCache, { values: s.cache, labels: keys, color: sem.cache, format: fmt, unit: 'Token', width: w.sparkCache || undefined, height: hS, fillHeight: true });
+    C.sparkline(dom.sparkOutput, { values: s.output, labels: keys, color: sem.output, format: fmt, unit: 'Token', width: w.sparkOutput || undefined, height: hS, fillHeight: true });
+    C.sparkline(dom.sparkRequests, { values: s.req, labels: keys, color: sem.requests, format: fmt, unit: '次', width: w.sparkRequests || undefined, height: hP, fillHeight: true });
+    C.sparkline(dom.sparkConversations, { values: s.conv, labels: keys, color: sem.convs, format: fmt, unit: '个会话', width: w.sparkConversations || undefined, height: hP, fillHeight: true });
+    // 无请求时命中率与均值无定义，只截去首尾空时段，保留真实的零值。
+    renderSampleTrend(dom.sparkCacheRate, s.rate, keys, sem.rate, App.fmtPct, w.sparkCacheRate, hP);
+    renderSampleTrend(dom.sparkAvg, s.avg, keys, sem.input, fmt, w.sparkAvg, 32, 'Token');
+    if (dom.sparkTtft) {
+      var ttftData = resolveTtftSparkData(agg, s, keys);
+      if (ttftData.values.some(function (v) { return v != null; })) {
+        renderSampleTrend(dom.sparkTtft, ttftData.values, ttftData.labels, sem.accent, App.formatTtft, w.sparkTtft, 32);
+      } else {
+        dom.sparkTtft.textContent = '';
+      }
+    }
     if (dom.sparkSpeed) {
-      var spdTrend = typeof App.getSpeedTrendData === 'function'
-        ? App.getSpeedTrendData(agg)
-        : (agg && agg.derived ? agg.derived.speedTrend : null);
-      var spdLabels = spdTrend ? (spdTrend.tooltipLabels || spdTrend.labels || []) : [];
-      var spdValues = spdTrend && Array.isArray(spdTrend.p50) ? spdTrend.p50 : [];
-      C.sparkline(dom.sparkSpeed, {
-        values: spdValues,
-        labels: spdLabels,
-        color: sem.speed,
-        format: App.fmtSpeed,
-        tooltipFormat: App.fmtSpeed,
-        connectNulls: true,
-        width: w.sparkSpeed || undefined,
-        height: hS
-      });
+      var spdData = resolveSpeedSparkData(agg, s, keys);
+      renderSampleTrend(dom.sparkSpeed, spdData.values, spdData.labels, sem.speed, App.fmtSpeed, w.sparkSpeed, 32);
     }
   }
 

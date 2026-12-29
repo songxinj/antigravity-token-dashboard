@@ -16,13 +16,9 @@ from collector.query_common import (
     normalize_http_query_params,
     parse_query_params,
 )
-from collector.query_conversations import (
-    csv_escape_cell,
-    export_conversations_csv,
-    query_conversations,
-)
+from collector.query_conversations import query_conversations
 from collector.query_detail import query_conversation_detail
-from collector.query_overview import query_meta, query_overview
+from collector.query_overview import query_heatmap, query_meta, query_overview
 
 __all__ = [
     "API_VERSION",
@@ -35,12 +31,11 @@ __all__ = [
     "VALID_HEATMAP_SCOPES",
     "VALID_PRESETS",
     "WEEKDAY_LABELS",
-    "csv_escape_cell",
-    "export_conversations_csv",
     "normalize_http_query_params",
     "parse_query_params",
     "query_conversation_detail",
     "query_conversations",
+    "query_heatmap",
     "query_meta",
     "query_overview",
 ]

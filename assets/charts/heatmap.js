@@ -72,6 +72,11 @@
     return { matrix: matrix, maxVal: maxVal, total: total };
   }
 
+  function resolveBandIndex(colIdx, bandSize, bandCount) {
+    if (!(bandSize > 0) || !(bandCount > 0)) return null;
+    return String(Math.min(bandCount - 1, Math.floor(colIdx / bandSize)));
+  }
+
   function renderHeatmapCells(svg, tokens, rows, cols, matrix, maxVal, pal, geom) {
     var colStepLabel = geom.cellW >= 20 ? 1 : geom.cellW >= 13 ? 2 : 3;
     for (var col = 0; col < geom.nC; col++) {
@@ -83,7 +88,7 @@
         fill: tokens.muted,
         'font-size': '10.5',
         'font-family': 'inherit',
-        'data-band': String(Math.min(3, Math.floor(col / 6))),
+        'data-band': resolveBandIndex(col, geom.bandSize, geom.bandCount),
         style: 'font-variant-numeric: tabular-nums'
       }, String(cols[col])));
     }
@@ -106,7 +111,7 @@
           x: (geom.padL + cIdx * geom.pitchX).toFixed(1), y: y.toFixed(1),
           width: geom.cellW.toFixed(1), height: geom.cellH, rx: geom.cellRx, fill: fill,
           stroke: val > 0 ? null : pal.zeroStroke, 'stroke-width': val > 0 ? null : '0.75',
-          'data-band': String(Math.min(3, Math.floor(cIdx / 6)))
+          'data-band': resolveBandIndex(cIdx, geom.bandSize, geom.bandCount)
         }));
       }
     }
@@ -168,8 +173,10 @@
         var rIdx = Math.floor(idx / geom.nC);
         var cIdx = idx % geom.nC;
         var cName = String(tipCfg.cols[cIdx]).trim();
-        var hourTxt = /^\d{1,2}$/.test(cName) ? (cName.padStart(2, '0') + ':00') : String(tipCfg.cols[cIdx]);
-        addTipTitle(tip, String(tipCfg.rows[rIdx]) + ' ' + hourTxt);
+        var colLabel = typeof tipCfg.formatColLabel === 'function'
+          ? tipCfg.formatColLabel(tipCfg.cols[cIdx], cIdx)
+          : (/^\d{1,2}$/.test(cName) ? (cName.padStart(2, '0') + ':00') : String(tipCfg.cols[cIdx]));
+        addTipTitle(tip, String(tipCfg.rows[rIdx]) + ' ' + colLabel);
         var v = tipCfg.matrix[rIdx][cIdx];
         var pct = tipCfg.total > 0 ? (v / tipCfg.total) * 100 : 0;
         var shareTxt = (tipCfg.total > 0 && v > 0) ? (' (' + (pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%') + ')') : '';
@@ -188,7 +195,7 @@
     );
   }
 
-  function computeHeatmapGeometry(vbW, nR, nC, hideLegend) {
+  function computeHeatmapGeometry(vbW, nR, nC, hideLegend, opts) {
     var padL = 40;
     var padR = 6;
     var padT = 22;
@@ -199,9 +206,11 @@
     var cellH = Math.max(15, Math.min(30, Math.round(cellW * 0.88)));
     var actualGridW = nC * cellW + (nC - 1) * gap;
     var actualGridH = nR * cellH + (nR - 1) * gap;
+    var bandSize = opts && Number(opts.bandSize) > 0 ? Math.floor(Number(opts.bandSize)) : (opts && opts.bandSize === 0 ? 0 : 6);
+    var bandCount = opts && Number(opts.bandCount) > 0 ? Math.floor(Number(opts.bandCount)) : (bandSize > 0 ? Math.max(1, Math.ceil(nC / bandSize)) : 0);
     return {
       vbW: vbW, vbH: padT + actualGridH + padB, padL: padL, padR: padR, padT: padT,
-      nR: nR, nC: nC, cellW: cellW, cellH: cellH,
+      nR: nR, nC: nC, cellW: cellW, cellH: cellH, bandSize: bandSize, bandCount: bandCount,
       pitchX: cellW + gap, pitchY: cellH + gap, actualGridW: actualGridW, actualGridH: actualGridH,
       cellRx: Math.min(5, cellW * 0.22).toFixed(1)
     };
@@ -222,7 +231,7 @@
     }
 
     var hideLegend = Boolean(opts && opts.hideLegend);
-    var geom = computeHeatmapGeometry(vbW, rows.length, cols.length, hideLegend);
+    var geom = computeHeatmapGeometry(vbW, rows.length, cols.length, hideLegend, opts);
     var svg = createResponsiveSvg(geom.vbW, geom.vbH);
     var pal = getHeatmapPalette(tokens.light);
     var rawFormatOpt = opts && typeof opts.format === 'function' ? opts.format : null;
@@ -232,8 +241,9 @@
       rows: rows, cols: cols, matrix: norm.matrix, total: norm.total, cellFills: cellFills,
       rawFormatOpt: rawFormatOpt,
       tooltipFormatOpt: opts && typeof opts.tooltipFormat === 'function' ? opts.tooltipFormat : null,
+      formatColLabel: opts && typeof opts.formatColLabel === 'function' ? opts.formatColLabel : null,
       unit: opts && opts.unit ? String(opts.unit) : '',
-      metricLabel: opts && typeof opts.metricLabel === 'string' && opts.metricLabel ? opts.metricLabel : 'Token 用量',
+      metricLabel: opts && typeof opts.metricLabel === 'string' && opts.metricLabel ? opts.metricLabel : '数值',
       secValues: opts && Array.isArray(opts.secondaryValues) ? opts.secondaryValues : null,
       secLabel: opts && typeof opts.secondaryLabel === 'string' && opts.secondaryLabel ? opts.secondaryLabel : '',
       secUnit: opts && opts.secondaryUnit ? String(opts.secondaryUnit) : '',
@@ -245,6 +255,7 @@
   }
 
   H.DEFAULT_HEAT_COLS = DEFAULT_COLS;
+  H.resolveBandIndex = resolveBandIndex;
   H.lerpColor = lerpColor;
   Charts.heatmap = heatmap;
   Charts.getHeatmapPalette = getHeatmapPalette;

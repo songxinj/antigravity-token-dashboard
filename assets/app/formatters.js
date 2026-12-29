@@ -31,19 +31,21 @@
     return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
   }
 
+  function toFiniteNumberOrNull(val) {
+    if (val === null || val === undefined || typeof val === 'boolean') return null;
+    if (typeof val === 'string' && val.trim() === '') return null;
+    var n = Number(val);
+    return isFinite(n) ? n : null;
+  }
+
   function formatEpochLocal(tsSec, withSeconds) {
-    if (!tsSec && tsSec !== 0) return '-';
-    var d = new Date(tsSec * 1000);
+    var n = toFiniteNumberOrNull(tsSec);
+    if (n === null) return '-';
+    var d = new Date(n * 1000);
     if (isNaN(d.getTime())) return '-';
     var base = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
       ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
     return withSeconds ? base + ':' + pad2(d.getSeconds()) : base;
-  }
-
-  function formatShortMonthDayTime(tsSec) {
-    var d = new Date(tsSec * 1000);
-    if (isNaN(d.getTime())) return '';
-    return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
   }
 
   function formatIsoLocal(isoStr) {
@@ -87,11 +89,6 @@
     var t1 = Date.UTC(a.y, a.m - 1, a.d);
     var t2 = Date.UTC(b.y, b.m - 1, b.d);
     return Math.floor((t2 - t1) / 86400000) + 1;
-  }
-
-  function shiftDayStr(dayStr, deltaDays) {
-    var p = parseDayStr(dayStr);
-    return toLocalDateStr(noonDate(p.y, p.m - 1, p.d + deltaDays));
   }
 
   function getMondayKey(dayStr) {
@@ -202,36 +199,39 @@
   }
 
   function fmtSpeedNum(val) {
-    if (val === null || val === undefined || !isFinite(val)) return '';
-    if (val > 0 && val < 0.05) return '<0.1';
-    return val > 100 ? String(Math.round(val)) : Number(val).toFixed(1);
+    var n = toFiniteNumberOrNull(val);
+    if (n === null) return '';
+    if (n > 0 && n < 0.05) return '<0.1';
+    return n > 100 ? String(Math.round(n)) : n.toFixed(1);
   }
 
   function fmtSpeed(val) {
-    if (val === null || val === undefined || !isFinite(val)) return '—';
-    return fmtSpeedNum(val) + ' tok/s';
+    var n = toFiniteNumberOrNull(val);
+    if (n === null) return '—';
+    return fmtSpeedNum(n) + ' tok/s';
   }
 
   function fmtSpeedAxis(val) {
-    var v = Number(val);
-    if (!isFinite(v)) return '';
+    var v = toFiniteNumberOrNull(val);
+    if (v === null) return '';
     return v >= 1000 ? fmtCompact(v) : String(Math.round(v * 10) / 10);
   }
 
   function fmtDuration(sec) {
-    if (sec === null || sec === undefined || !isFinite(sec)) return '—';
-    if (sec < 59.95) return sec.toFixed(1) + ' s';
-    if (sec >= 3599.5) {
-      var hours = Math.floor(sec / 3600);
-      var mins = Math.round((sec - hours * 3600) / 60);
+    var n = toFiniteNumberOrNull(sec);
+    if (n === null || n < 0) return '—';
+    if (n < 59.95) return n.toFixed(1) + ' s';
+    if (n >= 3599.5) {
+      var hours = Math.floor(n / 3600);
+      var mins = Math.round((n - hours * 3600) / 60);
       if (mins === 60) {
         hours += 1;
         mins = 0;
       }
       return fmtFull(hours) + ' 小时 ' + mins + ' 分';
     }
-    var m = Math.floor(sec / 60);
-    var s = Math.round(sec - m * 60);
+    var m = Math.floor(n / 60);
+    var s = Math.round(n - m * 60);
     if (s === 60) {
       m += 1;
       s = 0;
@@ -258,18 +258,6 @@
     return copy;
   }
 
-  function getSpeedBinIndex(spd) {
-    if (spd < 10) return 0;
-    if (spd < 25) return 1;
-    if (spd < 50) return 2;
-    if (spd < 75) return 3;
-    if (spd < 100) return 4;
-    if (spd < 150) return 5;
-    if (spd < 200) return 6;
-    if (spd < 300) return 7;
-    return 8;
-  }
-
   function formatSyncDurationMs(ms) {
     if (ms === null || ms === undefined || ms === '') return '';
     var v = Number(ms);
@@ -292,20 +280,18 @@
     return (isFinite(n) && n >= 0) ? n : null;
   }
 
-  App.zhCollator = zhCollator;
+  App.toFiniteNumberOrNull = toFiniteNumberOrNull;
   App.compareText = compareText;
   App.escapeHtml = escapeHtml;
   App.pad2 = pad2;
   App.toLocalDateStr = toLocalDateStr;
   App.formatEpochLocal = formatEpochLocal;
-  App.formatShortMonthDayTime = formatShortMonthDayTime;
   App.formatIsoLocal = formatIsoLocal;
   App.parseDayStr = parseDayStr;
   App.noonDate = noonDate;
   App.parseLocalDayStartEpoch = parseLocalDayStartEpoch;
   App.parseLocalNextDayStartEpoch = parseLocalNextDayStartEpoch;
   App.diffNaturalDays = diffNaturalDays;
-  App.shiftDayStr = shiftDayStr;
   App.getMondayKey = getMondayKey;
   App.buildWeekKeys = buildWeekKeys;
   App.parseUserDateInput = parseUserDateInput;
@@ -322,7 +308,6 @@
   App.fmtDuration = fmtDuration;
   App.calcPercentile = calcPercentile;
   App.sortNumeric = sortNumeric;
-  App.getSpeedBinIndex = getSpeedBinIndex;
   App.formatSyncDurationMs = formatSyncDurationMs;
   App.extractLastSyncMs = extractLastSyncMs;
 })(typeof window !== 'undefined' ? window : globalThis);

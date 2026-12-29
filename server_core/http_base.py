@@ -13,8 +13,9 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
-from server_core import api as sapi
-from server_core import support as sup
+from server_core import cache as scache
+from server_core import http_negotiation as hneg
+from server_core import request_guards as rguards
 
 MAX_BODY_BYTES = 64 * 1024
 REQUEST_TIMEOUT_SEC = 10
@@ -121,8 +122,8 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
         return urllib.parse.urlsplit(self.path).path
 
     def _validate_host(self, *, head_only: bool = False) -> bool:
-        """Allow only loopback Host headers to prevent DNS rebinding."""
-        if not sapi.is_allowed_loopback_host(self.headers.get("Host"), self._actual_port()):
+        """Allow only a single loopback Host header to prevent DNS rebinding."""
+        if not rguards.is_allowed_loopback_headers(self.headers, self._actual_port()):
             self.close_connection = True
             self._send_json(
                 403,
@@ -134,14 +135,14 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
         return True
 
     def _is_cross_site(self) -> bool:
-        return sapi.is_cross_site_request(self.headers.get("Sec-Fetch-Site"))
+        return rguards.is_cross_site_request(self.headers.get("Sec-Fetch-Site"))
 
     def _validate_sync_origin(self) -> bool:
         if self._is_cross_site():
             self.close_connection = True
             self._send_json(403, {"ok": False, "error": "禁止跨站同步请求"}, extra_headers={"Connection": "close"})
             return False
-        if not sapi.is_allowed_sync_origin(self.headers.get("Origin"), self._actual_port()):
+        if not rguards.is_allowed_sync_origin(self.headers.get("Origin"), self._actual_port()):
             self.close_connection = True
             self._send_json(403, {"ok": False, "error": "禁止非法 Origin 同步请求"}, extra_headers={"Connection": "close"})
             return False
@@ -153,7 +154,7 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
         has_sfs = bool((self.headers.get("Sec-Fetch-Site") or "").strip())
         if has_origin or has_sfs:
             return True
-        if sapi.is_json_content_type(self.headers.get("Content-Type")):
+        if rguards.is_json_content_type(self.headers.get("Content-Type")):
             return True
         self.close_connection = True
         self._send_json(
@@ -165,7 +166,7 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
 
     def _read_body(self) -> tuple[bool, bytes]:
         """Safely read a small request body up to `max_body_bytes`; reject truncated bodies with 400."""
-        status, err_msg, data = sapi.read_bounded_request_body(
+        status, err_msg, data = rguards.read_bounded_request_body(
             self.headers, self.rfile, max_body_bytes=self.max_body_bytes
         )
         if status == 200:
@@ -238,12 +239,12 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
             status, body, "application/json; charset=utf-8", extra_headers=extra_headers, head_only=head_only
         )
 
-    def _send_cached_blob(self, cached: sup.CachedFile, content_type: str, *, head_only: bool = False) -> None:
+    def _send_cached_blob(self, cached: scache.CachedFile, content_type: str, *, head_only: bool = False) -> None:
         hdrs = {"Cache-Control": "no-cache", "ETag": cached.etag, "Vary": "Accept-Encoding"}
-        if sup.etag_matches(self.headers.get("If-None-Match"), cached.etag):
+        if hneg.etag_matches(self.headers.get("If-None-Match"), cached.etag):
             self._send_empty(304, extra_headers=hdrs)
             return
-        if cached.gz is not None and sup.accepts_gzip(self.headers.get("Accept-Encoding")):
+        if cached.gz is not None and hneg.accepts_gzip(self.headers.get("Accept-Encoding")):
             hdrs["Content-Encoding"] = "gzip"
             body = cached.gz
         else:
@@ -251,19 +252,19 @@ class SecureHttpHandler(BaseHTTPRequestHandler):
         self._send_bytes(200, body, content_type, extra_headers=hdrs, head_only=head_only)
 
     def _send_cached_file(self, target: Path, content_type: str, *, head_only: bool = False) -> None:
-        cached = sup.get_cached_file(target, content_type, sleep_fn=self._sleep_fn())
+        cached = scache.get_cached_file(target, content_type, sleep_fn=self._sleep_fn())
         self._send_cached_blob(cached, content_type, head_only=head_only)
 
-    def _send_cached_api_entry(self, entry: sup.CachedApiResponse, *, head_only: bool = False) -> None:
+    def _send_cached_api_entry(self, entry: scache.CachedApiResponse, *, head_only: bool = False) -> None:
         hdrs = {"Cache-Control": "no-cache", "ETag": entry.etag, "Vary": "Accept-Encoding"}
         for k, v in entry.extra_headers:
             hdrs[k] = v
-        if sup.etag_matches(self.headers.get("If-None-Match"), entry.etag):
+        if hneg.etag_matches(self.headers.get("If-None-Match"), entry.etag):
             self._send_empty(
                 304, extra_headers={"Cache-Control": "no-cache", "ETag": entry.etag, "Vary": "Accept-Encoding"}
             )
             return
-        if entry.gz is not None and sup.accepts_gzip(self.headers.get("Accept-Encoding")):
+        if entry.gz is not None and hneg.accepts_gzip(self.headers.get("Accept-Encoding")):
             hdrs["Content-Encoding"] = "gzip"
             body = entry.gz
         else:

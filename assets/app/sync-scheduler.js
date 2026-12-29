@@ -4,6 +4,12 @@
   var App = global.AgyApp = global.AgyApp || {};
   var dom = App.dom;
   var state = App.state;
+  var autoSyncMutationSeq = 0;
+  var pendingCrossTabVersion = '';
+
+  function getAutoSyncMutationSeq() {
+    return autoSyncMutationSeq;
+  }
 
   function fetchWithTimeout(url, options, timeoutMs) {
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -70,7 +76,7 @@
       dom.syncBtnText.textContent = '同步数据';
       return;
     }
-    if (!silent) dom.syncBtnText.textContent = mode === 'full' ? '全量重建中…' : '同步中…';
+    if (!silent) dom.syncBtnText.textContent = mode === 'full' ? '重建中…' : '同步中…';
   }
 
   function openSyncGuideModal() {
@@ -142,8 +148,13 @@
         }
       }
       var nextVer = msg.ver ? String(msg.ver) : '';
-      if (nextVer && state.raw && nextVer !== String(state.dataVersion || '') && typeof App.handleDataVersionDrift === 'function') {
-        App.handleDataVersionDrift(nextVer);
+      if (nextVer && state.raw && nextVer !== String(state.dataVersion || '') && !state.isSyncing) {
+        if (document.hidden) {
+          pendingCrossTabVersion = nextVer;
+        } else if (typeof App.handleDataVersionDrift === 'function') {
+          pendingCrossTabVersion = '';
+          App.handleDataVersionDrift(nextVer);
+        }
       }
     });
   }
@@ -204,6 +215,7 @@
   }
 
   function applyAutoSyncChoice(sec) {
+    autoSyncMutationSeq += 1;
     var validSec = App.AUTO_SYNC_OPTIONS.indexOf(sec) !== -1 ? sec : 0;
     if (validSec === 0) {
       var wasOn = state.autoSyncSec > 0;
@@ -234,6 +246,14 @@
   }
 
   function handleAutoSyncVisibilityChange() {
+    if (!document.hidden && pendingCrossTabVersion) {
+      var deferredVer = pendingCrossTabVersion;
+      pendingCrossTabVersion = '';
+      if (state.raw && deferredVer !== String(state.dataVersion || '') && !state.isSyncing &&
+          typeof App.handleDataVersionDrift === 'function') {
+        App.handleDataVersionDrift(deferredVer);
+      }
+    }
     if (!(state.autoSyncSec > 0) || !state.syncAvailable) return;
     if (document.hidden) {
       stopAutoSyncTimer();
@@ -250,13 +270,13 @@
     }
   }
 
+  App.getAutoSyncMutationSeq = getAutoSyncMutationSeq;
   App.fetchWithTimeout = fetchWithTimeout;
   App.probeSyncHealth = probeSyncHealth;
   App.setSyncingUI = setSyncingUI;
   App.openSyncGuideModal = openSyncGuideModal;
   App.closeSyncGuideModal = closeSyncGuideModal;
   App.readSavedAutoSyncSec = readSavedAutoSyncSec;
-  App.saveAutoSyncSec = saveAutoSyncSec;
   App.broadcastSyncCompletion = broadcastSyncCompletion;
   App.bindCrossTabSyncListener = bindCrossTabSyncListener;
   App.stopAutoSyncTimer = stopAutoSyncTimer;

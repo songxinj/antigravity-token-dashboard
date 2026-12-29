@@ -36,9 +36,12 @@ test('Pricing (D5 & #92 & #94): Tiered preserved, Browser Subagent & Context Com
   assert.equal(AgyApp.DEFAULT_USD_CNY_RATE, 6.7075);
 
   assert.equal(AgyApp.getPricingFamily('Gemini 4 Neon (XHigh)'), 'Gemini 4 Neon');
-  assert.equal(AgyApp.getPricingFamily('Gemini 4 Hydrogen Tiered (High)'), 'Gemini 4 Hydrogen Tiered');
-  assert.equal(AgyApp.getPricingFamily('Gemini 3.8 Flash (Tiered)'), 'Gemini 3.8 Flash (Tiered)');
-  assert.equal(AgyApp.getPricingFamily('Orchestrator (Neon)'), 'Orchestrator (Neon)');
+  assert.equal(AgyApp.getPricingFamily('Gemini 4 Hydrogen Tiered (High)'), 'Gemini 4 Hydrogen');
+  assert.equal(AgyApp.getPricingFamily('Gemini 3.8 Flash (Tiered)'), 'Gemini 3.8 Flash');
+  assert.equal(AgyApp.getPricingFamily('Orchestrator (Neon)'), 'Gemini 4 Neon');
+  assert.equal(AgyApp.getPricingFamily('Orchestrator (Argon)'), 'Gemini 4 Argon');
+  assert.equal(AgyApp.getPricingFamily('Orchestrator (Carbon)'), 'Gemini 4 Carbon');
+  assert.equal(AgyApp.getPricingFamily('Orchestrator (Helium)'), 'Gemini Helium');
   assert.equal(AgyApp.getPricingFamily('Claude Opus 4.6 (Thinking)'), 'Claude Opus 4.6');
 
   const browserP = JSON.parse(JSON.stringify(AgyApp.getDefaultModelPrice('Gemini Browser Subagent')));
@@ -235,4 +238,213 @@ test('Pricing live sync: server sync, offline fallback, override overwrite & ini
   await failApp.maybeInitLivePricing();
   assert.equal(failToasts, 0);
   assert.equal(failApp.state.pricing.rate, failApp.DEFAULT_USD_CNY_RATE);
+});
+
+test('Pricing P1/P2 fixes: live TTL expiry, silent rateCustom preservation, stacked tiers, price upper bound & serialized settings queue', async () => {
+  const ctx = createSandbox();
+  const { AgyApp } = ctx;
+
+  // Stacked tier suffixes normalize cleanly
+  const parsed = AgyApp.parsePricingFamily('Claude Opus 4.6 (Thinking) (High)');
+  assert.equal(parsed.family, 'Claude Opus 4.6');
+  assert.deepEqual(Array.from(parsed.tiers).sort(), ['High', 'Thinking']);
+
+  // Sanitize upper bound (< 100000) prevents Infinity -> $0.00 overflow
+  const sanitized = AgyApp.sanitizePricingConfigObject({
+    overrides: { 'Gemini 4 Neon': { input: 1e308, cache: -5, output: 12.1234567 } }
+  });
+  assert.equal(sanitized.overrides['Gemini 4 Neon'].input, 3.0);
+  assert.equal(sanitized.overrides['Gemini 4 Neon'].cache, 0.15);
+  assert.equal(sanitized.overrides['Gemini 4 Neon'].output, 12.123457);
+
+  // Fresh live.syncedAt skips maybeInitLivePricing; stale (>24h) re-syncs and preserves custom rate
+  let syncCalls = 0;
+  AgyApp.state.syncAvailable = true;
+  ctx.fetch = async (url) => {
+    if (url === '/api/pricing/sync') {
+      syncCalls += 1;
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          ok: true, synced_at: new Date().toISOString(), rate: 6.88,
+          prices: { 'Gemini 4 Neon': { input: 3.05, cache: 0.15, output: 15.2 } }
+        })
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  AgyApp.state.pricing.live = { syncedAt: new Date(Date.now() - 3600 * 1000).toISOString(), rate: 6.7, models: Object.create(null) };
+  AgyApp.state.pricingInitAttempted = false;
+  await AgyApp.maybeInitLivePricing();
+  assert.equal(syncCalls, 0, 'fresh (<24h) live pricing must skip startup sync');
+
+  AgyApp.state.pricing.live = { syncedAt: new Date(Date.now() - 25 * 3600 * 1000).toISOString(), rate: 6.7, models: Object.create(null) };
+  AgyApp.state.pricing.rate = 7.42;
+  AgyApp.state.pricing.rateCustom = true;
+  AgyApp.state.pricingInitAttempted = false;
+  await AgyApp.maybeInitLivePricing();
+  assert.equal(syncCalls, 1, 'stale (>24h) live pricing must re-sync on startup');
+  assert.equal(AgyApp.state.pricing.rate, 7.42, 'silent startup sync must preserve user-customized exchange rate');
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 4 Neon').input, 3.05);
+
+  // Serialized settings save queue prevents concurrent overlapping POSTs and toasts on failure
+  const qCtx = createSandbox();
+  const qApp = qCtx.AgyApp;
+  qApp.state.syncAvailable = true;
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const postedRates = [];
+  qCtx.fetch = (url, opts) => {
+    if (url === '/api/settings' && opts && opts.method === 'POST') {
+      inFlight += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      const body = JSON.parse(opts.body);
+      postedRates.push(body.pricing.rate);
+      return new Promise((res) => setTimeout(() => {
+        inFlight -= 1;
+        res({ ok: false, status: 500 });
+      }, 20));
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  };
+  qApp.state.pricing.rate = 7.11;
+  qApp.savePricingConfig();
+  await new Promise((r) => setTimeout(r, 270));
+  qApp.state.pricing.rate = 7.22;
+  qApp.savePricingConfig();
+  await new Promise((r) => setTimeout(r, 320));
+  assert.equal(maxConcurrent, 1, 'settings POST queue must serialize requests');
+  assert.deepEqual(postedRates, [7.11, 7.22]);
+  assert.ok(qCtx.__toasts.some((t) => t.includes('保存单价设置')), 'failed settings POST must toast');
+});
+
+test('Pricing Catalog (#37): Helium default price, Argon/Carbon 4/0.2/20 update, 2026-12-26 date & OpenRouter rules', () => {
+  const { AgyApp } = createSandbox();
+  const cat = AgyApp.PRICING_CATALOG;
+  assert.equal(cat.referenceDate, '2026-12-26');
+  assert.ok(cat.defaultSyncFamilies.includes('Gemini Helium'));
+  assert.equal(cat.defaultSyncFamilies.includes('Orchestrator (Carbon)'), false);
+  assert.equal(cat.defaultSyncFamilies.includes('Orchestrator (Neon)'), false);
+  assert.equal(cat.defaultSyncFamilies.includes('Orchestrator (Argon)'), false);
+
+  for (const name of ['Gemini Helium', 'Gemini Helium (High)', 'Gemini 4 Helium (Thinking)']) {
+    const p = JSON.parse(JSON.stringify(AgyApp.getDefaultModelPrice(name)));
+    assert.deepEqual(p, { input: 1.5, cache: 0.075, output: 7.5, isFallback: false }, name);
+  }
+  for (const name of ['Gemini 4 Carbon (High)', 'Orchestrator (Carbon)', 'Gemini 4 Argon']) {
+    const p = JSON.parse(JSON.stringify(AgyApp.getDefaultModelPrice(name)));
+    assert.deepEqual(p, { input: 4.0, cache: 0.2, output: 20.0, isFallback: false }, name);
+  }
+
+  const heliumRule = cat.openRouterRules.find((r) => Array.isArray(r.all) && r.all.some((k) => k.includes('helium')));
+  assert.ok(heliumRule, 'openRouterRules must contain helium rule');
+  assert.deepEqual(Array.from(heliumRule.candidates), ['google/gemini-helium', 'google/gemini-4-helium', '~google/gemini-helium-latest']);
+
+  const neonRule = cat.openRouterRules.find((r) => Array.isArray(r.all) && r.all.some((k) => k.includes('neon')));
+  assert.ok(neonRule && neonRule.candidates.includes('~google/gemini-neon-latest'));
+
+  const carbonRule = cat.openRouterRules.find((r) => Array.isArray(r.all) && r.all.some((k) => k.includes('carbon')));
+  assert.ok(carbonRule && carbonRule.candidates.includes('~google/gemini-carbon-latest'));
+});
+
+test('Pricing (#44): full tier/Tiered/slug stripping unification & auto-sync for unpriced fallback models with cooldown', async () => {
+  const ctx = createSandbox();
+  const { AgyApp } = ctx;
+
+  // 1. Default sync families have no redundant Tiered entries
+  const fams = AgyApp.PRICING_CATALOG.defaultSyncFamilies;
+  assert.equal(fams.includes('Gemini 4 Hydrogen Tiered'), false);
+  assert.equal(fams.includes('Gemini 3.8 Flash (Tiered)'), false);
+
+  // 2. All tier & Tiered variants unify into one pricing family and preserve tiers list
+  const cases = [
+    ['Gemini 4 Hydrogen (High)', 'Gemini 4 Hydrogen', ['High']],
+    ['Gemini 4 Hydrogen Tiered (High)', 'Gemini 4 Hydrogen', ['High', 'Tiered']],
+    ['Gemini 3.8 Flash (Low)', 'Gemini 3.8 Flash', ['Low']],
+    ['Gemini 3.8 Flash (Tiered)', 'Gemini 3.8 Flash', ['Tiered']],
+    ['Gemini 5 Krypton (Max)', 'Gemini 5 Krypton', ['Max']],
+    ['Gemini 5 Krypton (Extra)', 'Gemini 5 Krypton', ['Extra']],
+    ['Gemini 5 Krypton (Minimal)', 'Gemini 5 Krypton', ['Minimal']],
+    ['Gemini 5 Krypton (None)', 'Gemini 5 Krypton', ['None']],
+    ['gemini-5-krypton-xhigh', 'gemini-5-krypton', ['XHigh']],
+    ['gemini-5-krypton-tiered-thinking', 'gemini-5-krypton', ['Thinking', 'Tiered']],
+    ['Orchestrator (Neon)', 'Gemini 4 Neon', []],
+    ['Orchestrator (Argon)', 'Gemini 4 Argon', []],
+    ['Gemini Flash (Compaction)', 'Gemini Flash (Compaction)', []]
+  ];
+  for (const [input, expectedFam, expectedTiers] of cases) {
+    const parsed = AgyApp.parsePricingFamily(input);
+    assert.equal(parsed.family, expectedFam, `family mismatch for ${input}`);
+    assert.deepEqual(Array.from(parsed.tiers), expectedTiers, `tiers mismatch for ${input}`);
+  }
+
+  // Hidden placeholder families are excluded from modal groups; Orchestrator merges into base model
+  AgyApp.state.sortedModels = [
+    { idx: 0, name: 'Gemini 4 Argon (High)', total: 100 },
+    { idx: 1, name: 'Orchestrator (Argon)', total: 50 },
+    { idx: 2, name: '未记录模型 (旧日志)', total: 20 },
+    { idx: 3, name: '未知模型', total: 10 }
+  ];
+  AgyApp.state.modelColorMap = { 0: '#111', 1: '#222', 2: '#333', 3: '#444' };
+  const modalGroups = AgyApp.buildPricingFamilyGroups();
+  assert.deepEqual(modalGroups.map((g) => g.family), ['Gemini 4 Argon']);
+  assert.equal(modalGroups[0].allTotal, 150);
+
+  // Override on base family applies equally to all tiers & Tiered variants
+  AgyApp.state.pricing.overrides['Gemini 4 Hydrogen'] = { input: 2.22, cache: 0.11, output: 8.88 };
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 4 Hydrogen (High)').input, 2.22);
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 4 Hydrogen Tiered (High)').input, 2.22);
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 4 Hydrogen (Max)').input, 2.22);
+
+  // 3. maybeAutoSyncUnpricedModels skips synthetic/already-priced models and auto-fetches new fallback models
+  AgyApp.state.syncAvailable = true;
+  AgyApp.state.pricing.rate = 7.33;
+  AgyApp.state.pricing.rateCustom = true;
+  AgyApp.state.pricing.live = {
+    syncedAt: new Date().toISOString(),
+    rate: 6.7,
+    models: { 'Existing Live Model': { input: 5.0, cache: 0.5, output: 15.0, remoteId: 'vendor/existing' } }
+  };
+  AgyApp.state.raw = { models: ['Context Compaction', '未记录模型 (旧日志)', '未知模型', 'Gemini 4 Neon (High)', 'Existing Live Model'] };
+  AgyApp.state.sortedModels = AgyApp.state.raw.models.map((name, idx) => ({ idx, name, total: 100 }));
+
+  const syncRequests = [];
+  ctx.fetch = async (url, opts) => {
+    if (url === '/api/pricing/sync') {
+      const body = JSON.parse(opts.body);
+      syncRequests.push(body.families);
+      return {
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          ok: true, synced_at: new Date().toISOString(), rate: 6.80,
+          prices: { 'Gemini 5 Xenon': { input: 2.5, cache: 0.125, output: 12.5, remote_id: 'google/gemini-5-xenon' } }
+        })
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true }) };
+  };
+
+  await AgyApp.maybeAutoSyncUnpricedModels();
+  assert.equal(syncRequests.length, 0, 'synthetic and already-priced models must not trigger auto-sync');
+
+  // Introduce a brand-new unpriced fallback model -> auto-triggers silent sync preserving live.models, overrides & custom rate
+  AgyApp.state.raw.models.push('Gemini 5 Xenon (Max)');
+  AgyApp.state.sortedModels.push({ idx: 5, name: 'Gemini 5 Xenon (Max)', total: 500 });
+  await AgyApp.maybeAutoSyncUnpricedModels();
+  assert.equal(syncRequests.length, 1, 'new fallback model must auto-trigger silent pricing sync');
+  assert.ok(syncRequests[0].includes('Gemini 5 Xenon'), 'request must include new family');
+  assert.ok(syncRequests[0].includes('Existing Live Model'), 'request must include existing live families');
+  assert.equal(AgyApp.getEffectiveModelPrice('Gemini 5 Xenon (High)').input, 2.5);
+  assert.equal(AgyApp.getEffectiveModelPrice('Existing Live Model').input, 5.0, 'existing live.models entry must be preserved');
+  assert.equal(AgyApp.state.pricing.overrides['Gemini 4 Hydrogen'].input, 2.22, 'custom override must be preserved');
+  assert.equal(AgyApp.state.pricing.rate, 7.33, 'custom exchange rate must be preserved');
+
+  // Introduce another unpriced model that OpenRouter still does not return -> cooldown blocks repeat sync for same missing set
+  AgyApp.state.raw.models.push('BrandNew Unlisted Model (Extra)');
+  AgyApp.state.sortedModels.push({ idx: 6, name: 'BrandNew Unlisted Model (Extra)', total: 100 });
+  await AgyApp.maybeAutoSyncUnpricedModels();
+  assert.equal(syncRequests.length, 2, 'new missing family signature must trigger sync');
+  await AgyApp.maybeAutoSyncUnpricedModels();
+  assert.equal(syncRequests.length, 2, 'identical missing signature within 10m cooldown must not re-fetch');
 });

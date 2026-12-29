@@ -24,13 +24,20 @@
     body.style.paddingRight = '';
   }
 
-  function updateQuickNavIndicator(instant) {
+  function updateQuickNavIndicator(instant, preMeasured) {
     if (!dom.quickNavIndicator || !dom.quickNavDock || dom.quickNavDock.hidden) return;
-    var activeBtn = dom.quickNavDock.querySelector('.qnav-btn[data-nav-target="' + state.qnavActiveId + '"]')
-      || dom.quickNavDock.querySelector('.qnav-btn.is-active');
-    if (!activeBtn) return;
-    var x = activeBtn.offsetLeft;
-    var w = activeBtn.offsetWidth;
+    var x = 0;
+    var w = 0;
+    if (preMeasured && preMeasured.w > 0) {
+      x = preMeasured.x;
+      w = preMeasured.w;
+    } else {
+      var activeBtn = dom.quickNavDock.querySelector('.qnav-btn[data-nav-target="' + state.qnavActiveId + '"]')
+        || dom.quickNavDock.querySelector('.qnav-btn.is-active');
+      if (!activeBtn) return;
+      x = activeBtn.offsetLeft;
+      w = activeBtn.offsetWidth;
+    }
     if (!(w > 0)) return;
     var ind = dom.quickNavIndicator;
     ind.classList.toggle('is-instant', Boolean(instant));
@@ -111,14 +118,25 @@
     if (!dom.quickNavButtons || !dom.quickNavButtons.length) return;
     if (state.qnavActiveId === targetId && !instant) return;
     state.qnavActiveId = targetId;
+    // 先集中读取目标按钮几何尺寸再写入 DOM 属性，消除写后立即读导致的强制同步回流
+    var targetBtn = null;
+    for (var k = 0; k < dom.quickNavButtons.length; k++) {
+      if (dom.quickNavButtons[k].getAttribute('data-nav-target') === targetId) {
+        targetBtn = dom.quickNavButtons[k];
+        break;
+      }
+    }
+    var preMeasured = (targetBtn && dom.quickNavDock && !dom.quickNavDock.hidden)
+      ? { x: targetBtn.offsetLeft, w: targetBtn.offsetWidth }
+      : null;
     for (var i = 0; i < dom.quickNavButtons.length; i++) {
       var btn = dom.quickNavButtons[i];
-      var on = btn.getAttribute('data-nav-target') === targetId;
+      var on = btn === targetBtn;
       btn.classList.toggle('is-active', on);
       if (on) btn.setAttribute('aria-current', 'location');
       else btn.removeAttribute('aria-current');
     }
-    updateQuickNavIndicator(Boolean(instant));
+    updateQuickNavIndicator(Boolean(instant), preMeasured);
   }
 
   function updateQuickNavScrollSpy() {
@@ -199,12 +217,6 @@
 
     if (dom.kpiCardSpeed) {
       dom.kpiCardSpeed.addEventListener('click', function () { scrollToSection('speedSection'); });
-      dom.kpiCardSpeed.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          scrollToSection('speedSection');
-        }
-      });
     }
 
     window.addEventListener('scroll', function () {
@@ -218,9 +230,6 @@
 
   App.syncOverlayScrollLock = syncOverlayScrollLock;
   App.updateQuickNavIndicator = updateQuickNavIndicator;
-  App.cancelSmoothScroll = cancelSmoothScroll;
-  App.smoothScrollToY = smoothScrollToY;
-  App.scrollToSection = scrollToSection;
   App.syncQuickNavVisibility = syncQuickNavVisibility;
   App.setActiveQuickNav = setActiveQuickNav;
   App.updateQuickNavScrollSpy = updateQuickNavScrollSpy;

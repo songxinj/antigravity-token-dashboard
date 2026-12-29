@@ -113,12 +113,15 @@
       var color = categoryColor(cat.key);
       var isAct = activeCat === cat.key;
       var barW = share > 0 ? Math.min(100, Math.max(1.5, share)) : 0;
+      var iconHtml = typeof App.getToolCategoryIconSvg === 'function'
+        ? App.getToolCategoryIconSvg(cat.key, 'tools-cat-icon')
+        : '';
       html +=
         '<button type="button" class="tools-cat-card' + (isAct ? ' is-active' : '') + '" ' +
           'data-cat-key="' + esc(cat.key) + '" aria-pressed="' + isAct + '" style="--c:' + esc(color) + '">' +
           '<div class="tools-cat-top">' +
             '<span class="tools-cat-label">' +
-              '<span class="tools-cat-dot"></span>' +
+              iconHtml +
               '<span class="tools-cat-name">' + esc(cat.name) + '</span>' +
             '</span>' +
             '<span class="tools-cat-pct tabular-nums">' + share.toFixed(1) + '%</span>' +
@@ -133,12 +136,69 @@
     dom.toolsCatGrid.innerHTML = html;
   }
 
+  function setToolsEmptyMode(isEmpty) {
+    var dom = App.dom;
+    if (dom.toolsSection && dom.toolsSection.classList) {
+      dom.toolsSection.classList.toggle('is-empty', isEmpty);
+    }
+    if (dom.toolsMetricSwitch) dom.toolsMetricSwitch.hidden = isEmpty;
+    if (dom.toolsStats) dom.toolsStats.hidden = isEmpty;
+    if (dom.toolsPanel) dom.toolsPanel.hidden = isEmpty;
+    if (dom.toolsEmpty) dom.toolsEmpty.hidden = !isEmpty;
+  }
+
+  function renderToolsEmptyState(agg) {
+    var dom = App.dom;
+    if (dom.toolsBadge) {
+      dom.toolsBadge.textContent = '暂无调用';
+      dom.toolsBadge.title = '当前筛选范围内暂无工具调用记录';
+    }
+    var reqCount = Number(agg && agg.reqCount) || 0;
+    if (dom.toolsEmptyTitle) {
+      dom.toolsEmptyTitle.textContent = reqCount > 0 ? '当前对话未触发工具调用' : '当前筛选范围内暂无工具调用';
+    }
+    if (dom.toolsEmptyDesc) {
+      dom.toolsEmptyDesc.textContent = reqCount > 0
+        ? ('当前范围命中 ' + App.fmtFull(reqCount) + ' 次对话请求，均未触发工具执行；后续触发后将自动统计分类占比、成功率与耗时。')
+        : '所选时间、模型或工作区下暂无工具执行记录，可调整筛选范围或在触发调用后查看分析。';
+    }
+    var showAllTime = typeof App.hasNarrowDateFilter === 'function'
+      ? App.hasNarrowDateFilter()
+      : Boolean(App.state && App.state.preset && App.state.preset !== 'all');
+    var showResetScope = typeof App.hasNarrowScopeFilter === 'function' && App.hasNarrowScopeFilter();
+    var hasActions = showAllTime || showResetScope;
+    if (dom.toolsEmptyAllTimeBtn) dom.toolsEmptyAllTimeBtn.hidden = !showAllTime;
+    if (dom.toolsEmptyResetScopeBtn) dom.toolsEmptyResetScopeBtn.hidden = !showResetScope;
+    if (dom.toolsEmptyActions) dom.toolsEmptyActions.hidden = !hasActions;
+    if (dom.toolsEmptyDims) dom.toolsEmptyDims.hidden = hasActions;
+  }
+
   function renderToolsSection(agg) {
     var dom = App.dom;
     var state = App.state;
     if (!dom.toolsSection || !agg) return;
 
     var tools = agg.tools || App.createEmptyToolsSummary();
+    var isEmpty = !(tools.totalCalls > 0) || !Array.isArray(tools.items) || !tools.items.length;
+    setToolsEmptyMode(isEmpty);
+    if (isEmpty) {
+      state.toolsCategory = null;
+      state.toolsOpenKey = null;
+      state.toolsShowAll = false;
+      state.toolsCategoryMap = Object.create(null);
+      activeCatCard = null;
+      if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
+      if (dom.toolsCatGrid) {
+        dom.toolsCatGrid.classList.remove('has-active');
+        dom.toolsCatGrid.removeAttribute('data-cols');
+        dom.toolsCatGrid.innerHTML = '';
+      }
+      if (dom.toolsBoard) dom.toolsBoard.innerHTML = '';
+      if (dom.toolsBoardFoot) dom.toolsBoardFoot.hidden = true;
+      renderToolsEmptyState(agg);
+      return;
+    }
+
     var metric = (state.toolsMetricMode === 'tokens' || state.toolsMetricMode === 'dur') ? state.toolsMetricMode : 'calls';
     var cats = App.sortToolItemsByMetric(App.groupToolItems(tools, 'category'), metric);
 
@@ -181,15 +241,30 @@
       h.row(tip, '调用次数', App.fmtFull(cat.calls) + ' 次 (' + cat.callShare.toFixed(1) + '%)', color);
       h.row(tip, 'Token 用量', App.fmtCompact(cat.totalTokens) + ' (' + cat.tokenShare.toFixed(1) + '%)');
       h.row(tip, '累计耗时', App.fmtToolDuration(cat.totalDurSec) + ' (' + cat.durShare.toFixed(1) + '%)');
+    }, function () {
+      activeCatCard = null;
     });
+  }
+
+  function findToolItemByKey(tools, key) {
+    var items = tools && Array.isArray(tools.items) ? tools.items : [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].key === key) return items[i];
+    }
+    return null;
   }
 
   function toggleBoardRow(rowEl) {
     if (!rowEl || !App.state.agg) return;
     var key = rowEl.getAttribute('data-tool-key');
     if (!key) return;
-    App.state.toolsOpenKey = App.state.toolsOpenKey === key ? null : key;
+    var nextOpen = App.state.toolsOpenKey !== key;
+    App.state.toolsOpenKey = nextOpen ? key : null;
     var tools = App.state.agg.tools || App.createEmptyToolsSummary();
+    if (typeof App.toggleToolsBoardDetail === 'function' && App.dom.toolsBoard) {
+      var item = nextOpen ? findToolItemByKey(tools, key) : null;
+      if (App.toggleToolsBoardDetail(App.dom.toolsBoard, rowEl, item, nextOpen)) return;
+    }
     var metric = (App.state.toolsMetricMode === 'tokens' || App.state.toolsMetricMode === 'dur') ? App.state.toolsMetricMode : 'calls';
     App.renderToolsBoard(tools, metric);
     if (!App.dom.toolsBoard) return;
@@ -202,29 +277,31 @@
     }
   }
 
+  function closestMatch(node, selector) {
+    return (node && typeof node.closest === 'function') ? node.closest(selector) : null;
+  }
+
   function bindCategoryGridEvents(gridEl) {
     gridEl.addEventListener('click', function (e) {
-      var card = e.target.closest('.tools-cat-card[data-cat-key]');
+      var card = closestMatch(e.target, '.tools-cat-card[data-cat-key]');
       if (card) toggleToolsCategory(card.getAttribute('data-cat-key'));
     });
     gridEl.addEventListener('pointerover', function (e) {
-      var card = e.target.closest('.tools-cat-card[data-cat-key]');
+      var card = closestMatch(e.target, '.tools-cat-card[data-cat-key]');
       if (!card || card === activeCatCard) return;
       activeCatCard = card;
       showCategoryTooltip(e, card, card.getAttribute('data-cat-key'));
     });
     gridEl.addEventListener('pointerout', function (e) {
       if (!activeCatCard) return;
-      var nextCard = e.relatedTarget && typeof e.relatedTarget.closest === 'function'
-        ? e.relatedTarget.closest('.tools-cat-card[data-cat-key]')
-        : null;
+      var nextCard = closestMatch(e.relatedTarget, '.tools-cat-card[data-cat-key]');
       if (nextCard !== activeCatCard) {
         activeCatCard = null;
         if (window.Charts && window.Charts.tooltip) window.Charts.tooltip.hide();
       }
     });
     gridEl.addEventListener('pointermove', function (e) {
-      var card = e.target.closest('.tools-cat-card[data-cat-key]');
+      var card = closestMatch(e.target, '.tools-cat-card[data-cat-key]');
       if (!card) {
         if (activeCatCard) {
           activeCatCard = null;
@@ -252,17 +329,17 @@
 
     if (dom.toolsBoard) {
       dom.toolsBoard.addEventListener('click', function (e) {
-        var sortBtn = e.target.closest('.tools-sort[data-tools-metric]');
+        var sortBtn = closestMatch(e.target, '.tools-sort[data-tools-metric]');
         if (sortBtn) {
           setToolsMetric(sortBtn.getAttribute('data-tools-metric'));
           return;
         }
-        var row = e.target.closest('.tools-tr[data-tool-key]');
+        var row = closestMatch(e.target, '.tools-tr[data-tool-key]');
         if (row) toggleBoardRow(row);
       });
       dom.toolsBoard.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter' && e.key !== ' ') return;
-        var row = e.target.closest('.tools-tr[data-tool-key]');
+        var row = closestMatch(e.target, '.tools-tr[data-tool-key]');
         if (!row) return;
         e.preventDefault();
         toggleBoardRow(row);
@@ -286,6 +363,18 @@
         if (target && typeof target.scrollIntoView === 'function') {
           target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+      });
+    }
+
+    if (dom.toolsEmptyAllTimeBtn) {
+      dom.toolsEmptyAllTimeBtn.addEventListener('click', function () {
+        if (typeof App.applyDatePreset === 'function') App.applyDatePreset('all');
+      });
+    }
+
+    if (dom.toolsEmptyResetScopeBtn) {
+      dom.toolsEmptyResetScopeBtn.addEventListener('click', function () {
+        if (typeof App.resetScopeFilters === 'function') App.resetScopeFilters();
       });
     }
   }

@@ -7,7 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from collector.storage.serializer import percentile_linear
+from collector.core.math_utils import percentile_linear
 
 API_VERSION = 1
 
@@ -38,6 +38,10 @@ SORT_KEY_MAP: dict[str, str] = {
     "total": "total",
     "speed": "speed",
     "avgSpeed": "speed",
+    "ttft": "ttft",
+    "avgTtft": "ttft",
+    "avg_ttft_s": "ttft",
+    "ttft_avg_s": "ttft",
     "last_ts": "last_ts",
 }
 

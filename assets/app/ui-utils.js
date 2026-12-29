@@ -4,6 +4,7 @@
   var App = global.AgyApp = global.AgyApp || {};
   var dom = App.dom;
   var state = App.state;
+  var themeRedrawRafId = 0;
 
   function showToast(msg, isError) {
     if (!dom.toastBox) return;
@@ -15,6 +16,52 @@
     setTimeout(function () {
       if (el.parentNode) el.parentNode.removeChild(el);
     }, isError ? 4800 : 3600);
+  }
+
+  // Delegate to cover controls and table rows created after the initial render.
+  function bindUiTooltips() {
+    var tooltip = global.Charts && global.Charts.tooltip;
+    if (!tooltip) return;
+    var active = null;
+    function dismiss() {
+      if (active) tooltip.hide();
+    }
+    document.addEventListener('pointerover', function (evt) {
+      if (evt.pointerType === 'touch' || !evt.target.closest) return;
+      var el = evt.target.closest('[data-ui-tip], [title]');
+      if (!el || el === active || el.closest('.kpi-card') || evt.target.closest('.kpi-sparkline')) return;
+      var detail = el.dataset.uiTip || el.getAttribute('title');
+      if (!detail || (el === dom.quotaCollapseBtn && state.quotaPopoverOpen)) return;
+      var original = el.getAttribute('title');
+      if (original) el.setAttribute('title', '');
+      tooltip.show(evt, el, function (tip, tokens, h) {
+        if (el === dom.quotaCollapseBtn && App.buildQuotaSummaryTip) {
+          App.buildQuotaSummaryTip(tip, tokens, h, detail);
+          return;
+        }
+        var name = (el.getAttribute('aria-label') || el.textContent || '').trim();
+        if (!name || name === detail || name.length > 32) name = '';
+        h.title(tip, name || detail, name ? detail : '', tokens.muted);
+        tip.style.whiteSpace = 'pre-line';
+      }, function () {
+        if (original && el.getAttribute('title') === '') el.setAttribute('title', original);
+        tipReset();
+      });
+      active = el;
+    });
+    function tipReset() {
+      active = null;
+      var tip = document.querySelector('[data-charts-tooltip]');
+      if (tip) tip.style.whiteSpace = 'normal';
+    }
+    document.addEventListener('pointermove', function (evt) {
+      if (active) tooltip.move(evt.clientX, evt.clientY);
+    });
+    document.addEventListener('pointerout', function (evt) {
+      if (active && !active.contains(evt.relatedTarget)) dismiss();
+    });
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', dismiss);
   }
 
   function getTheme() {
@@ -31,35 +78,27 @@
   }
 
   function getSemanticColors() {
-    if (getTheme() === 'light') {
-      return {
-        accent: '#7c3aed',
-        input: '#38bdf8',
-        cache: '#a78bfa',
-        output: '#f43f5e',
-        requests: '#10b981',
-        convs: '#f59e0b',
-        rate: '#14b8a6',
-        avg: '#71717a',
-        speed: '#f97316',
-        speedA: '#7c3aed',
-        speedB: '#f43f5e',
-        other: '#71717a'
-      };
+    var css = global.getComputedStyle && global.getComputedStyle(document.documentElement);
+    function color(key, fallback) {
+      return (css && css.getPropertyValue('--c-' + key).trim()) || fallback;
     }
+    var accent = color('total', '#7961df');
+    var input = color('input', '#509fde');
+    var output = color('output', '#df778e');
+    var avg = color('avg', '#71717a');
     return {
-      accent: '#a58bf9',
-      input: '#51b7fe',
-      cache: '#a58bf9',
-      output: '#f4727e',
-      requests: '#35d298',
-      convs: '#f2ba50',
-      rate: '#2dd3c0',
-      avg: '#8f96a6',
-      speed: '#fb923c',
-      speedA: '#a58bf9',
-      speedB: '#f4727e',
-      other: '#8f96a6'
+      accent: accent,
+      input: input,
+      cache: color('cache', '#9685df'),
+      output: output,
+      requests: color('requests', '#309e8b'),
+      convs: color('convs', '#ca9050'),
+      rate: color('rate', '#319caa'),
+      avg: avg,
+      speed: color('speed', input),
+      speedA: accent,
+      speedB: output,
+      other: avg
     };
   }
 
@@ -105,12 +144,23 @@
     }
     if (redraw && state.agg) {
       if (typeof App.renderModelOptions === 'function') App.renderModelOptions();
-      requestAnimationFrame(function () {
+      if (themeRedrawRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(themeRedrawRafId);
+        themeRedrawRafId = 0;
+      }
+      themeRedrawRafId = requestAnimationFrame(function () {
+        themeRedrawRafId = 0;
+        if (!state.agg) return;
         // 抽屉打开时 renderDrawerContent 会重绘抽屉图表，此处跳过避免同一帧内重绘抽屉图表 2 次
-        redrawChartsOnly({ skipDrawer: Boolean(state.drawer) });
-        if (typeof App.renderTableUI === 'function') App.renderTableUI();
-        if (typeof App.renderModelTableUI === 'function') App.renderModelTableUI();
-        if (typeof App.renderToolTableUI === 'function') App.renderToolTableUI();
+        redrawChartsOnly({ skipDrawer: Boolean(state.drawer), resizeOnly: false });
+        if (typeof App.renderToolsSection === 'function') App.renderToolsSection(state.agg);
+        if (state.tableTab === 'model') {
+          if (typeof App.renderModelTableUI === 'function') App.renderModelTableUI();
+        } else if (state.tableTab === 'tool') {
+          if (typeof App.renderToolTableUI === 'function') App.renderToolTableUI();
+        } else if (typeof App.renderTableUI === 'function') {
+          App.renderTableUI();
+        }
         if (state.drawer && typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
         if (state.pricingModalOpen && typeof App.renderPricingModalTable === 'function') App.renderPricingModalTable();
       });
@@ -118,14 +168,16 @@
   }
 
   // 主题 / 尺寸变化时只重绘图形（复用 agg.derived 缓存，不重新聚合或排序）
+  // resize 路径跳过无需 JS 宽度的纯 HTML 工具/工作区重建，由调用方按需传 resizeOnly: false
   function redrawChartsOnly(opts) {
     if (!state.agg) return;
     var skipDrawer = Boolean(opts && opts.skipDrawer);
+    var resizeOnly = !(opts && opts.resizeOnly === false);
     var widths = measureDashboardChartWidths();
+    var chartOpts = Object.assign({}, widths, { resizeOnly: resizeOnly });
     if (typeof App.renderSparklines === 'function') App.renderSparklines(state.agg, widths);
     if (typeof App.renderSpeedCharts === 'function') App.renderSpeedCharts(state.agg, widths);
-    if (typeof App.renderCharts === 'function') App.renderCharts(state.agg, widths);
-    if (typeof App.renderToolsSection === 'function') App.renderToolsSection(state.agg);
+    if (typeof App.renderCharts === 'function') App.renderCharts(state.agg, chartOpts);
     if (!skipDrawer && state.drawer && state.drawerItems && typeof App.renderDrawerCharts === 'function') {
       App.renderDrawerCharts(state.drawerItems);
     }
@@ -188,7 +240,11 @@
   }
 
   function readWidth(el) {
-    return el && el.clientWidth > 0 ? el.clientWidth : 0;
+    if (!el) return 0;
+    if (el.clientWidth > 0) return el.clientWidth;
+    var parent = el.parentNode;
+    if (parent && parent.clientWidth > 40) return parent.clientWidth - 40;
+    return 0;
   }
 
   function measureDashboardChartWidths() {
@@ -202,8 +258,11 @@
       sparkCacheRate: readWidth(dom.sparkCacheRate),
       sparkAvg: readWidth(dom.sparkAvg),
       sparkSpeed: readWidth(dom.sparkSpeed),
+      sparkTtft: readWidth(dom.sparkTtft),
       chartSpeedTrend: readWidth(dom.chartSpeedTrend),
       chartSpeedHist: readWidth(dom.chartSpeedHist),
+      chartTtftTrend: readWidth(dom.chartTtftTrend),
+      chartTtftHist: readWidth(dom.chartTtftHist),
       chartSpeedModels: readWidth(dom.chartSpeedModels),
       chartSpeedModels2: readWidth(dom.chartSpeedModels2),
       chartTrend: readWidth(dom.chartTrend),
@@ -214,11 +273,11 @@
   }
 
   App.showToast = showToast;
+  App.bindUiTooltips = bindUiTooltips;
   App.getTheme = getTheme;
   App.getActivePalette = getActivePalette;
   App.getSemanticColors = getSemanticColors;
   App.rebuildModelColorMap = rebuildModelColorMap;
-  App.updateThemeButtonUI = updateThemeButtonUI;
   App.applyTheme = applyTheme;
   App.redrawChartsOnly = redrawChartsOnly;
   App.clearDebounceTimers = clearDebounceTimers;

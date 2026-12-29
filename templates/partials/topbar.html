@@ -15,6 +15,7 @@
       </div>
     </div>
 
+    <!-- @include partials/quota-strip.html -->
     <div class="topbar-actions">
       <div class="split-btn" id="syncSplitWrap">
         <button type="button" class="btn btn-accent split-btn-main" id="syncDataBtn" aria-label="同步数据（增量）" title="增量同步：仅重新解析有变化的会话（快速）">
@@ -88,15 +89,15 @@
     <div class="filter-group">
       <span class="filter-label">时间</span>
       <div class="segmented" id="datePresetGroup" role="group" aria-label="时间范围快捷选择">
-        <button type="button" class="seg-btn active" data-preset="today">今天</button>
-        <button type="button" class="seg-btn" data-preset="24h" title="滚动近 24 小时">24h</button>
-        <button type="button" class="seg-btn" data-preset="yesterday" title="昨天一整天">昨天</button>
-        <button type="button" class="seg-btn" data-preset="3d" title="近 3 天（含今天）">3天</button>
-        <button type="button" class="seg-btn" data-preset="7d" title="近 7 天（含今天）">7天</button>
-        <button type="button" class="seg-btn" data-preset="30d" title="近 30 天（含今天）">30天</button>
-        <button type="button" class="seg-btn" data-preset="90d" title="近 90 天（含今天）">90天</button>
-        <button type="button" class="seg-btn" data-preset="all">全部</button>
-        <button type="button" class="seg-btn" data-preset="custom">自定义</button>
+        <button type="button" class="seg-btn active" data-preset="today" aria-pressed="true">今天</button>
+        <button type="button" class="seg-btn" data-preset="24h" aria-pressed="false" title="滚动近 24 小时">24h</button>
+        <button type="button" class="seg-btn" data-preset="yesterday" aria-pressed="false" title="昨天一整天">昨天</button>
+        <button type="button" class="seg-btn" data-preset="3d" aria-pressed="false" title="近 3 天（含今天）">3天</button>
+        <button type="button" class="seg-btn" data-preset="7d" aria-pressed="false" title="近 7 天（含今天）">7天</button>
+        <button type="button" class="seg-btn" data-preset="30d" aria-pressed="false" title="近 30 天（含今天）">30天</button>
+        <button type="button" class="seg-btn" data-preset="90d" aria-pressed="false" title="近 90 天（含今天）">90天</button>
+        <button type="button" class="seg-btn" data-preset="all" aria-pressed="false">全部</button>
+        <button type="button" class="seg-btn" data-preset="custom" aria-pressed="false">自定义</button>
       </div>
       <div class="custom-date-range" id="customDateGroup">
         <div class="date-field-wrap" id="startDateWrap">
@@ -151,6 +152,7 @@
             <button type="button" class="link-btn" id="modelClearAll">取消全选</button>
             <span class="selected-count" id="modelSelectedCount">0/0</span>
           </div>
+          <div class="dropdown-group-bar" id="modelGroupBar" role="group" aria-label="按模型类别快速筛选" hidden></div>
           <div class="dropdown-list" id="modelCheckboxList" role="listbox" aria-multiselectable="true" aria-label="模型选择"></div>
         </div>
       </div>

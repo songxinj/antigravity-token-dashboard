@@ -33,6 +33,8 @@ def collect_native_db_raw(
     need_first_user: bool = False,
     fallback_meta_ts: int = 0,
     max_valid_ts: int | None = None,
+    prev_extracted: Any = None,
+    prev_inc_state: dict[str, Any] | None = None,
 ) -> NativeDbExtraction:
     return _impl_collect_native_db_raw(
         db_path,
@@ -43,6 +45,8 @@ def collect_native_db_raw(
         max_valid_ts=max_valid_ts,
         open_fn=connect_sqlite_ro_with_retry,
         scan_ckpt_fn=_scan_transcript_checkpoints_and_user_status,
+        prev_extracted=prev_extracted,
+        prev_inc_state=prev_inc_state,
     )
 
 

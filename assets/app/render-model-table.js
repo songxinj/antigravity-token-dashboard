@@ -72,11 +72,30 @@
         speedP50: (sm.p50_speed !== null && sm.p50_speed !== undefined) ? Number(sm.p50_speed) : null,
         speedP90: (sm.p90_speed !== null && sm.p90_speed !== undefined) ? Number(sm.p90_speed) : null,
         speedWeighted: (sm.weighted_speed !== null && sm.weighted_speed !== undefined) ? Number(sm.weighted_speed) : null,
+        ttftSamples: Number(sm.ttft_samples) || 0,
+        ttftP50: App.toFiniteNumberOrNull ? App.toFiniteNumberOrNull(sm.p50_ttft_s) : ((sm.p50_ttft_s !== null && sm.p50_ttft_s !== undefined) ? Number(sm.p50_ttft_s) : null),
+        ttftP90: App.toFiniteNumberOrNull ? App.toFiniteNumberOrNull(sm.p90_ttft_s) : ((sm.p90_ttft_s !== null && sm.p90_ttft_s !== undefined) ? Number(sm.p90_ttft_s) : null),
+        ttftAvg: App.toFiniteNumberOrNull ? App.toFiniteNumberOrNull(sm.avg_ttft_s) : ((sm.avg_ttft_s !== null && sm.avg_ttft_s !== undefined) ? Number(sm.avg_ttft_s) : null),
         costUsd: (mIdx >= 0 && mIdx < cost.perModel.length) ? (cost.perModel[mIdx] || 0) : 0,
         savedUsd: (mIdx >= 0 && mIdx < cost.perModelSaved.length) ? (cost.perModelSaved[mIdx] || 0) : 0
       });
     }
     return out;
+  }
+
+  function getModelTtftQuantiles(rawTtfts) {
+    if (!Array.isArray(rawTtfts) || !rawTtfts.length) {
+      return { samples: 0, p50: null, p90: null, avg: null };
+    }
+    var sorted = App.sortNumeric(rawTtfts);
+    var sum = 0;
+    for (var i = 0; i < sorted.length; i++) sum += sorted[i];
+    return {
+      samples: sorted.length,
+      p50: App.calcPercentile(sorted, 0.5),
+      p90: App.calcPercentile(sorted, 0.9),
+      avg: sum / sorted.length
+    };
   }
 
   function buildModelSummaryRows(agg, reuseCost) {
@@ -99,26 +118,17 @@
       var name = String(models[i] || 'unknown');
       var inp = agg.modelInput[i] || 0;
       var cch = agg.modelCache[i] || 0;
-      var outTok = agg.modelOutput[i] || 0;
       var nonOut = inp + cch;
       var qStats = getModelSpeedQuantiles(agg, i);
+      var tStats = getModelTtftQuantiles(agg.modelTtfts && agg.modelTtfts[i]);
       out.push({
-        modelIdx: i,
-        name: name,
-        searchName: name.toLowerCase(),
-        requests: reqs,
-        input: inp,
-        cache_read: cch,
-        output: outTok,
-        total: tot,
+        modelIdx: i, name: name, searchName: name.toLowerCase(),
+        requests: reqs, input: inp, cache_read: cch, output: agg.modelOutput[i] || 0, total: tot,
         cacheRate: nonOut > 0 ? (cch / nonOut) * 100 : null,
         avgPerReq: reqs > 0 ? Math.round(tot / reqs) : 0,
-        speedSamples: qStats.samples,
-        speedP50: qStats.p50,
-        speedP90: qStats.p90,
-        speedWeighted: qStats.weighted,
-        costUsd: cost.perModel[i] || 0,
-        savedUsd: cost.perModelSaved[i] || 0
+        speedSamples: qStats.samples, speedP50: qStats.p50, speedP90: qStats.p90, speedWeighted: qStats.weighted,
+        ttftSamples: tStats.samples, ttftP50: tStats.p50, ttftP90: tStats.p90, ttftAvg: tStats.avg,
+        costUsd: cost.perModel[i] || 0, savedUsd: cost.perModelSaved[i] || 0
       });
     }
     return out;
@@ -139,7 +149,7 @@
         var c = App.compareText(a.name, b.name);
         return c !== 0 ? c * dir : b.total - a.total;
       }
-      if (key === 'cacheRate' || key === 'speedP50') {
+      if (key === 'cacheRate' || key === 'speedP50' || key === 'ttftP50') {
         var av = a[key];
         var bv = b[key];
         if (av === null && bv === null) return b.total - a.total;
@@ -153,6 +163,24 @@
 
     state.filteredModelRows = filtered;
     renderModelTableUI();
+  }
+
+  function buildModelTtftCellHtml(r) {
+    var fmtTtft = typeof App.formatTtft === 'function' ? App.formatTtft : function (v) { return v > 0 ? v.toFixed(2) + ' s' : '—'; };
+    var mainVal = (r.ttftP50 !== null && r.ttftP50 > 0) ? r.ttftP50 : ((r.ttftAvg !== null && r.ttftAvg > 0) ? r.ttftAvg : null);
+    if (!(r.ttftSamples > 0) || mainVal === null) {
+      return '<td class="col-num cell-ttft" title="暂无首字计时样本">—</td>';
+    }
+    var subParts = [];
+    if (r.ttftAvg !== null && r.ttftAvg > 0) subParts.push('均 ' + fmtTtft(r.ttftAvg));
+    if (r.ttftP90 !== null && r.ttftP90 > 0) subParts.push('P90 ' + fmtTtft(r.ttftP90));
+    var title = '首字中位数 ' + fmtTtft(mainVal) +
+      (r.ttftAvg !== null && r.ttftAvg > 0 ? (' · 平均 ' + fmtTtft(r.ttftAvg)) : '') +
+      (r.ttftP90 !== null && r.ttftP90 > 0 ? (' · P90 ' + fmtTtft(r.ttftP90)) : '') +
+      '（有效样本 ' + App.fmtFull(r.ttftSamples) + ' 条）';
+    return '<td class="col-num cell-ttft" title="' + App.escapeHtml(title) + '"><div class="model-speed-cell"><span class="model-speed-main">' +
+      App.escapeHtml(fmtTtft(mainVal)) + '</span>' +
+      (subParts.length ? '<span class="model-speed-sub">' + App.escapeHtml(subParts.join(' · ')) + '</span>' : '') + '</div></td>';
   }
 
   function buildModelTableRowHtml(r, totalReqs, cur, sem, soloModel) {
@@ -181,7 +209,7 @@
     var speedCellHtml = '<td class="col-num cell-speed" title="无有效速度样本">—</td>';
     if (r.speedSamples > 0 && r.speedP50 !== null) {
       var spSub = '均 ' + fmtSpeedNum(r.speedWeighted) + ' · P90 ' + fmtSpeedNum(r.speedP90);
-      var spTitle = 'P50 ' + fmtSpeed(r.speedP50) + ' · 加权均速 ' + fmtSpeed(r.speedWeighted) + ' · P90 ' + fmtSpeed(r.speedP90) + '（有效样本 ' + fmtFull(r.speedSamples) + ' 条）';
+      var spTitle = '中位数 ' + fmtSpeed(r.speedP50) + ' · 加权均速 ' + fmtSpeed(r.speedWeighted) + ' · P90 ' + fmtSpeed(r.speedP90) + '（有效样本 ' + fmtFull(r.speedSamples) + ' 条）';
       speedCellHtml = '<td class="col-num cell-speed" title="' + escapeHtml(spTitle) + '"><div class="model-speed-cell"><span class="model-speed-main">' + escapeHtml(fmtSpeed(r.speedP50)) + '</span><span class="model-speed-sub">' + escapeHtml(spSub) + '</span></div></td>';
     }
 
@@ -192,7 +220,7 @@
     return '<tr data-model-idx="' + r.modelIdx + '"' + (isSolo ? ' class="row-active"' : '') + ' tabindex="0" title="' + escapeHtml(isSolo ? '点击恢复全部模型' : '点击筛选该模型') + '">' +
       '<td><span class="model-summary-name"><span class="model-dot" style="background:' + escapeHtml(color) + '"></span><span class="model-summary-name-text" title="' + escapeHtml(r.name) + '">' + escapeHtml(r.name) + '</span></span></td>' +
       reqCellHtml + numCell(r.input) + numCell(r.cache_read) + numCell(r.output) + numCell(r.total, 'cell-total') +
-      rateCellHtml + numCell(r.avgPerReq) + speedCellHtml + costCellHtml + '</tr>';
+      rateCellHtml + numCell(r.avgPerReq) + speedCellHtml + buildModelTtftCellHtml(r) + costCellHtml + '</tr>';
   }
 
   function renderModelTableUI() {
@@ -210,7 +238,10 @@
     var rows = state.filteredModelRows || [];
     if (rows.length === 0) {
       dom.modelTableBody.innerHTML = '';
-      if (dom.modelTableEmptyMsg) dom.modelTableEmptyMsg.hidden = false;
+      if (dom.modelTableEmptyMsg) {
+        dom.modelTableEmptyMsg.hidden = false;
+        if (typeof App.syncTableEmptyState === 'function') App.syncTableEmptyState('model', dom.modelTableEmptyMsg, state.modelTableSearch);
+      }
       if (dom.modelTableFootInfo) dom.modelTableFootInfo.textContent = '共 0 个活跃模型 · 点击模型行可快速筛选';
       return;
     }

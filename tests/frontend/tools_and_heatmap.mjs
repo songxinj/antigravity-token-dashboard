@@ -136,6 +136,241 @@ test('Tools UI & Board DOM (#10 blind-spot fix): renderToolsSection, renderTools
   App.dom.toolsOpenTableBtn.dispatch('click', {});
   assert.equal(App.state.tableTab, 'tool');
   assert.equal(tableSec._scrolled, true);
+
+  // Non-Element event targets (Text node / Document / null) must never throw TypeError on .closest
+  const nonElementTargets = [
+    { nodeType: 3, textContent: 'label text' },
+    { nodeType: 9 },
+    null,
+    undefined
+  ];
+  App.dom.toolsCatGrid.dispatch('pointerover', { target: catCard, clientX: 10, clientY: 10 });
+  for (const target of nonElementTargets) {
+    assert.doesNotThrow(() => App.dom.toolsCatGrid.dispatch('click', { target }));
+    assert.doesNotThrow(() => App.dom.toolsCatGrid.dispatch('pointerover', { target, clientX: 12, clientY: 12 }));
+    assert.doesNotThrow(() => App.dom.toolsCatGrid.dispatch('pointermove', { target, clientX: 14, clientY: 14 }));
+    assert.doesNotThrow(() => App.dom.toolsCatGrid.dispatch('pointerout', { target, relatedTarget: target }));
+    assert.doesNotThrow(() => App.dom.toolsBoard.dispatch('click', { target }));
+    assert.doesNotThrow(() => App.dom.toolsBoard.dispatch('keydown', { key: 'Enter', target, preventDefault: () => {} }));
+  }
+  assert.equal(App.state.toolsCategory, null);
+  assert.equal(App.state.toolsOpenKey, 'run_command');
+});
+
+test('Tools UI empty state collapses stats/panel, adapts copy/actions, and recovers cleanly', () => {
+  const { App } = createUISandbox();
+  const emptyAgg = initServerAggDataset(App, {
+    models: ['Gemini 4 Neon (High)', 'Claude Sonnet 4.6'],
+    workspaces: ['ws-a', 'ws-b'],
+    overview: {
+      kpi: { total: 0, input: 0, cache_read: 0, output: 0, requests: 0, main_convs: 0, merged_subagents: 0, active_buckets: 0, active_hours: 0 },
+      tools: { total_calls: 0, ok_calls: 0, error_calls: 0, cancelled_calls: 0, other_calls: 0, total_dur_s: 0, total_tokens: 0, active_tools: 0, active_convs: 0, items: [] }
+    }
+  });
+  App.state.preset = 'today';
+  App.state.selectedModels = new Set([0]);
+  App.state.selectedWorkspaces = new Set(['ws-a']);
+  let appliedPreset = null;
+  let recomputeCount = 0;
+  App.applyDatePreset = (p) => { appliedPreset = p; App.state.preset = p; };
+  App.scheduleRecompute = () => { recomputeCount += 1; };
+
+  App.bindToolsInteractions();
+  App.renderToolsSection(emptyAgg);
+
+  assert.equal(App.dom.toolsSection.classList.contains('is-empty'), true);
+  assert.equal(App.dom.toolsMetricSwitch.hidden, true);
+  assert.equal(App.dom.toolsStats.hidden, true);
+  assert.equal(App.dom.toolsPanel.hidden, true);
+  assert.equal(App.dom.toolsEmpty.hidden, false);
+  assert.equal(App.dom.toolsBadge.textContent, '暂无调用');
+  assert.equal(App.dom.toolsEmptyTitle.textContent, '当前筛选范围内暂无工具调用');
+  assert.equal(App.dom.toolsEmptyActions.hidden, false);
+  assert.equal(App.dom.toolsEmptyAllTimeBtn.hidden, false);
+  assert.equal(App.dom.toolsEmptyResetScopeBtn.hidden, false);
+  assert.equal(App.dom.toolsEmptyDims.hidden, true);
+
+  App.dom.toolsEmptyAllTimeBtn.dispatch('click', {});
+  assert.equal(appliedPreset, 'all');
+
+  App.dom.toolsEmptyResetScopeBtn.dispatch('click', {});
+  assert.equal(App.state.selectedModels.size, 2);
+  assert.equal(App.state.selectedWorkspaces.size, 2);
+  assert.equal(recomputeCount, 1);
+
+  // When already viewing all time + all models/workspaces, and conversations exist without tools
+  const chatOnlyAgg = initServerAggDataset(App, {
+    models: ['Gemini 4 Neon (High)'],
+    workspaces: ['ws-a'],
+    overview: {
+      kpi: { total: 800, input: 300, cache_read: 300, output: 200, requests: 6, main_convs: 2, merged_subagents: 0, active_buckets: 1, active_hours: 1 },
+      tools: { total_calls: 0, ok_calls: 0, error_calls: 0, cancelled_calls: 0, other_calls: 0, total_dur_s: 0, total_tokens: 0, active_tools: 0, active_convs: 0, items: [] }
+    }
+  });
+  App.renderToolsSection(chatOnlyAgg);
+  assert.equal(App.dom.toolsEmptyTitle.textContent, '当前对话未触发工具调用');
+  assert.match(App.dom.toolsEmptyDesc.textContent, /6 次对话请求/);
+  assert.equal(App.dom.toolsEmptyActions.hidden, true);
+  assert.equal(App.dom.toolsEmptyDims.hidden, false);
+
+  // Transition back to populated tools restores stats, panel & metric switch
+  const populatedAgg = initServerAggDataset(App, {
+    models: ['Gemini 4 Neon (High)'],
+    workspaces: ['ws-a'],
+    overview: {
+      tools: {
+        total_calls: 2, ok_calls: 2, error_calls: 0, cancelled_calls: 0, other_calls: 0,
+        total_dur_s: 1.5, total_tokens: 600, input: 200, cache_read: 300, output: 100,
+        active_tools: 1, active_convs: 1, main_calls: 2, sub_calls: 0,
+        items: [{ tool_idx: 0, name: 'read_file', calls: 2, ok_calls: 2, error_calls: 0, total_dur_s: 1.5, input: 200, cache_read: 300, output: 100, total_tokens: 600 }]
+      }
+    }
+  });
+  App.renderToolsSection(populatedAgg);
+  assert.equal(App.dom.toolsSection.classList.contains('is-empty'), false);
+  assert.equal(App.dom.toolsMetricSwitch.hidden, false);
+  assert.equal(App.dom.toolsStats.hidden, false);
+  assert.equal(App.dom.toolsPanel.hidden, false);
+  assert.equal(App.dom.toolsEmpty.hidden, true);
+  assert.match(App.dom.toolsBadge.textContent, /1 种工具 · 2 次调用/);
+});
+
+test('Workspace ranking empty state toggles panel-empty, handles unchecked workspaces & recovers cleanly', () => {
+  const { App, getEl } = createUISandbox();
+  App.dom.workspacesSub = getEl('workspacesSub');
+  App.dom.chartWorkspaces = getEl('chartWorkspaces');
+
+  const emptyAgg = initServerAggDataset(App, {
+    models: ['Gemini 4 Neon (High)'],
+    workspaces: ['ws-a', 'ws-b'],
+    overview: { workspaces: [] }
+  });
+  App.state.preset = 'today';
+  let appliedPreset = null;
+  let resetCalled = 0;
+  App.applyDatePreset = (p) => { appliedPreset = p; App.state.preset = p; };
+  App.resetScopeFilters = () => { resetCalled += 1; };
+
+  App.renderWorkspaceCard(emptyAgg);
+  assert.equal(getEl('workspaceSection').classList.contains('is-empty'), true);
+  assert.equal(App.dom.chartWorkspaces.hidden, true);
+  assert.equal(getEl('workspaceEmpty').hidden, false);
+  assert.equal(getEl('workspaceEmptyTitle').textContent, '当前筛选范围内暂无工作区数据');
+  assert.equal(getEl('workspaceEmptyAllTimeBtn').hidden, false);
+  assert.equal(getEl('workspaceEmptyDims').hidden, true);
+
+  getEl('workspaceEmptyAllTimeBtn').dispatch('click', {});
+  assert.equal(appliedPreset, 'all');
+
+  // Unchecked all workspaces shows targeted prompt and scope reset action
+  App.state.selectedWorkspaces = new Set();
+  App.renderWorkspaceCard(emptyAgg);
+  assert.equal(getEl('workspaceEmptyTitle').textContent, '未勾选任何工作区');
+  assert.equal(getEl('workspaceEmptyAllTimeBtn').hidden, true);
+  assert.equal(getEl('workspaceEmptyResetScopeBtn').hidden, false);
+  getEl('workspaceEmptyResetScopeBtn').dispatch('click', {});
+  assert.equal(resetCalled, 1);
+
+  // Restoring populated workspaces hides empty state and renders tiles
+  const popAgg = initServerAggDataset(App, {
+    models: ['Gemini 4 Neon (High)'],
+    workspaces: ['ws-a'],
+    overview: { workspaces: [{ name: 'ws-a', path: '/ws-a', total: 1000, main_convs: 2, requests: 5 }] }
+  });
+  App.renderWorkspaceCard(popAgg);
+  assert.equal(getEl('workspaceSection').classList.contains('is-empty'), false);
+  assert.equal(App.dom.chartWorkspaces.hidden, false);
+  assert.equal(getEl('workspaceEmpty').hidden, true);
+  assert.match(App.dom.chartWorkspaces.innerHTML, /ws-a/);
+});
+
+test('Unified panel-empty: trend, donut, heatmap & table empty states + delegated actions', () => {
+  const { ctx, App, getEl, createMockElement } = createUISandbox();
+  App.dom.chartTrend = getEl('chartTrend');
+  App.dom.trendTitle = getEl('trendTitle');
+  App.dom.trendSub = getEl('trendSub');
+  App.dom.trendModeGroup = getEl('trendModeGroup');
+  App.dom.trendLegend = getEl('trendLegend');
+  App.dom.modelsSub = getEl('modelsSub');
+
+  const emptyAgg = initServerAggDataset(App, {
+    models: ['Gemini 4 Neon (High)'],
+    workspaces: ['ws-a'],
+    overview: {
+      kpi: { total: 0, input: 0, cache_read: 0, output: 0, requests: 0, main_convs: 0, merged_subagents: 0, active_buckets: 0, active_hours: 0 },
+      trend: { mode: 'daily', labels: [], input: [], cache_read: [], output: [], cumulative: [] },
+      models_summary: [],
+      heatmap: { scope: 'follow', matrix: Array.from({ length: 7 }, () => new Array(24).fill(0)), total: 0, max_val: 0 }
+    }
+  });
+  App.state.preset = 'today';
+  App.state.heatmapScope = 'follow';
+  App.state.selectedModels = new Set();
+
+  App.renderTrendChart(emptyAgg, 600);
+  assert.equal(getEl('trendCard').classList.contains('is-empty'), true);
+  assert.equal(App.dom.chartTrend.hidden, true);
+  assert.equal(App.dom.trendModeGroup.hidden, true);
+  assert.equal(getEl('trendEmpty').hidden, false);
+
+  App.renderDonutChart(emptyAgg, 400);
+  assert.equal(getEl('donutCard').classList.contains('is-empty'), true);
+  assert.equal(App.dom.chartModels.hidden, true);
+  assert.equal(getEl('modelsEmpty').hidden, false);
+  assert.equal(getEl('modelsEmptyTitle').textContent, '未勾选任何模型');
+
+  App.renderHeatmapCard(emptyAgg, 680);
+  assert.equal(getEl('heatmapSection').classList.contains('is-empty'), true);
+  assert.equal(App.dom.heatmapLayout.hidden, true);
+  assert.equal(getEl('heatmapEmpty').hidden, false);
+
+  // Table empty state adapts between search-miss and filter-empty
+  const tblEmpty = createMockElement('div');
+  const titleEl = createMockElement('h3');
+  titleEl.classList.add('panel-empty-title');
+  const descEl = createMockElement('p');
+  descEl.classList.add('panel-empty-desc');
+  const clearBtn = createMockElement('button', { 'data-empty-action': 'clear-search' });
+  const allBtn = createMockElement('button', { 'data-empty-action': 'all-time' });
+  const actionsWrap = createMockElement('div');
+  actionsWrap.classList.add('panel-empty-actions');
+  actionsWrap.appendChild(clearBtn);
+  actionsWrap.appendChild(allBtn);
+  tblEmpty.appendChild(titleEl);
+  tblEmpty.appendChild(descEl);
+  tblEmpty.appendChild(actionsWrap);
+
+  App.syncTableEmptyState('conv', tblEmpty, 'missing-keyword');
+  assert.equal(titleEl.textContent, '未找到匹配的会话记录');
+  assert.equal(clearBtn.hidden, false);
+  assert.equal(allBtn.hidden, true);
+
+  App.syncTableEmptyState('tool', tblEmpty, '');
+  assert.equal(titleEl.textContent, '当前筛选范围内暂无工具调用记录');
+  assert.equal(clearBtn.hidden, true);
+  assert.equal(allBtn.hidden, false);
+
+  // Delegated click actions on document dispatch to App handlers
+  let presetArg = null;
+  let heatmapArg = null;
+  let scopeReset = 0;
+  let searchCleared = 0;
+  App.applyDatePreset = (p) => { presetArg = p; };
+  App.setHeatmapScope = (s) => { heatmapArg = s; };
+  App.resetScopeFilters = () => { scopeReset += 1; };
+  App.applyTableFilterSortAndRender = () => { searchCleared += 1; };
+  App.state.tableTab = 'conv';
+  App.state.search = 'foo';
+
+  ctx.document.dispatch('click', { target: allBtn });
+  assert.equal(presetArg, 'all');
+  ctx.document.dispatch('click', { target: clearBtn });
+  assert.equal(App.state.search, '');
+  assert.equal(searchCleared, 1);
+  ctx.document.dispatch('click', { target: createMockElement('button', { 'data-empty-action': 'heatmap-all' }) });
+  assert.equal(heatmapArg, 'all');
+  ctx.document.dispatch('click', { target: createMockElement('button', { 'data-empty-action': 'reset-scope' }) });
+  assert.equal(scopeReset, 1);
 });
 
 test('Heatmap scope decoupling (default all), metric switch, single-day adaptive 24h & configurable page size (default 10)', async () => {

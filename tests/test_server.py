@@ -11,6 +11,7 @@ from tests.suites.server_http_security import ServerHttpSecurityTests
 from tests.suites.server_http_transport import ServerHttpTransportTests
 from tests.suites.server_pricing_bundle import PricingAndSettingsTests
 from tests.suites.server_pricing_http_safety import PricingHttpClientSafetyTests
+from tests.suites.server_quota import QuotaHttpEndpointTests, QuotaServiceUnitTests
 from tests.suites.server_reload_assets import ServerReloadAndAssetsTests
 from tests.suites.server_win_terminal import WinTerminalBootstrapTests
 
@@ -18,6 +19,8 @@ __all__ = [
     "BundleAndHtmlTests",
     "PricingAndSettingsTests",
     "PricingHttpClientSafetyTests",
+    "QuotaHttpEndpointTests",
+    "QuotaServiceUnitTests",
     "ServerHotReloadTests",
     "ServerHttpSecurityTests",
     "ServerHttpTransportTests",

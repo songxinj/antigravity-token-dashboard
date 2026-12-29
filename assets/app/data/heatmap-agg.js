@@ -30,6 +30,7 @@
     var bestVal = -1;
     for (var i = 0; i < bands.length; i++) {
       var b = bands[i];
+      if (!b || typeof b !== 'object') continue;
       var bVal = Number(b.total) || 0;
       var item = {
         name: String(b.name || ''),
@@ -92,7 +93,57 @@
     };
   }
 
+  function buildServerHeatmapMeta(ovHm, isIntradayMode, trMode, reqCount, activeBuckets) {
+    var state = App.state || {};
+    var rawHeat = ovHm && Array.isArray(ovHm.matrix) && ovHm.matrix.length === 7
+      ? ovHm.matrix
+      : Array.from({ length: 7 }, function () { return new Array(24).fill(0); });
+    var rawHeatReqs = ovHm && Array.isArray(ovHm.req_matrix) && ovHm.req_matrix.length === 7
+      ? ovHm.req_matrix
+      : Array.from({ length: 7 }, function () { return new Array(24).fill(0); });
+    var hmScope = (ovHm && typeof ovHm.scope === 'string' && ovHm.scope) ? ovHm.scope : (state.heatmapScope || 'follow');
+    var hmIsSingleDay = ovHm && ovHm.is_single_day !== undefined
+      ? Boolean(ovHm.is_single_day)
+      : (hmScope === 'follow' && isIntradayMode && trMode !== 'rolling24h');
+    return {
+      rawHeat: rawHeat,
+      heatmapObj: {
+        scope: hmScope,
+        matrix: rawHeat,
+        reqMatrix: rawHeatReqs,
+        activeDays: ovHm && typeof ovHm.active_days === 'number' ? ovHm.active_days : (isIntradayMode ? (reqCount > 0 ? 1 : 0) : activeBuckets),
+        minDay: ovHm && ovHm.min_day ? String(ovHm.min_day) : '',
+        maxDay: ovHm && ovHm.max_day ? String(ovHm.max_day) : '',
+        isSingleDay: hmIsSingleDay,
+        singleDayDate: ovHm && ovHm.single_day_date ? String(ovHm.single_day_date) : (hmIsSingleDay ? (state.startDate || '') : '')
+      },
+      insights: adaptServerHeatmapInsights(ovHm)
+    };
+  }
+
+  // 轻量适配 /api/heatmap（同时兼容旧版完整 /api/overview 响应结构）
+  function adaptServerHeatmapResponse(resp) {
+    var state = App.state || {};
+    var ovHm = (resp && resp.heatmap && typeof resp.heatmap === 'object') ? resp.heatmap : null;
+    var tr = (resp && resp.trend && typeof resp.trend === 'object') ? resp.trend : null;
+    var kpi = (resp && resp.kpi && typeof resp.kpi === 'object') ? resp.kpi : null;
+    var trMode = tr && tr.mode ? String(tr.mode) : (state.agg && state.agg.isRolling24h ? 'rolling24h' : 'daily');
+    var isIntraday = tr
+      ? (trMode === 'rolling24h' || trMode === 'today' || trMode === 'pastDay' || trMode === 'hourly')
+      : Boolean(state.agg && (state.agg.isSingleDay || state.agg.isRolling24h));
+    var reqCount = kpi ? (Number(kpi.requests) || 0) : (state.agg ? (state.agg.reqCount || 0) : 0);
+    var activeBuckets = kpi ? (Number(kpi.active_buckets) || 0) : (state.agg ? (state.agg.activeDays || 0) : 0);
+    var hmBuilt = buildServerHeatmapMeta(ovHm, isIntraday, trMode, reqCount, activeBuckets);
+    return {
+      heat: hmBuilt.rawHeat,
+      heatmap: hmBuilt.heatmapObj,
+      heatInsights: hmBuilt.insights
+    };
+  }
+
   App.formatSharePctShort = formatSharePctShort;
   App.countActiveHoursFromMatrix = countActiveHoursFromMatrix;
   App.adaptServerHeatmapInsights = adaptServerHeatmapInsights;
+  App.buildServerHeatmapMeta = buildServerHeatmapMeta;
+  App.adaptServerHeatmapResponse = adaptServerHeatmapResponse;
 })(typeof window !== 'undefined' ? window : globalThis);

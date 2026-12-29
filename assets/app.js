@@ -32,18 +32,20 @@
 
   function bindFilterEvents() {
     // 时间预设：阻止冒泡到 document，否则“自定义”刚打开的日历会被同一次点击立即关闭
-    dom.datePresetGroup.addEventListener('click', function (e) {
-      var btn = e.target.closest('.seg-btn');
-      if (!btn || !state.raw) return;
-      e.stopPropagation();
-      var preset = btn.getAttribute('data-preset');
-      if (!preset) return;
-      App.applyDatePreset(preset);
-      if (preset === 'custom') {
-        dom.startDate.focus();
-        if (state.activePopover !== 'startCal') App.openPopover('startCal');
-      }
-    });
+    if (dom.datePresetGroup) {
+      dom.datePresetGroup.addEventListener('click', function (e) {
+        var btn = e.target.closest('.seg-btn');
+        if (!btn || !state.raw) return;
+        e.stopPropagation();
+        var preset = btn.getAttribute('data-preset');
+        if (!preset) return;
+        App.applyDatePreset(preset);
+        if (preset === 'custom') {
+          if (dom.startDate) dom.startDate.focus();
+          if (state.activePopover !== 'startCal') App.openPopover('startCal');
+        }
+      });
+    }
 
     App.bindDateField('start');
     App.bindDateField('end');
@@ -54,56 +56,50 @@
       if (state.activePopover) App.closeAllPopovers(null);
     });
 
-    dom.resetFiltersBtn.addEventListener('click', function () {
-      if (!state.raw) return;
-      App.resetFiltersToDefault(true);
+    if (dom.resetFiltersBtn) {
+      dom.resetFiltersBtn.addEventListener('click', function () {
+        if (!state.raw) return;
+        App.resetFiltersToDefault(true);
+      });
+    }
+  }
+
+  function bindSegGroupClick(el, attr, onSelect) {
+    if (!el) return;
+    el.addEventListener('click', function (e) {
+      var btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('.seg-btn[' + attr + ']') : null;
+      if (btn) onSelect(btn.getAttribute(attr));
     });
   }
 
   function bindChartModeEvents() {
-    if (dom.toolsMetricSwitch) {
-      dom.toolsMetricSwitch.addEventListener('click', function (e) {
-        var btn = e.target.closest('.seg-btn[data-tools-metric]');
-        if (btn && typeof App.setToolsMetric === 'function') App.setToolsMetric(btn.getAttribute('data-tools-metric'));
-      });
-    }
+    bindSegGroupClick(dom.toolsMetricSwitch, 'data-tools-metric', function (m) {
+      if (typeof App.setToolsMetric === 'function') App.setToolsMetric(m);
+    });
     if (typeof App.bindToolsInteractions === 'function') App.bindToolsInteractions();
 
     // 抽屉内工具度量切换仅局部刷新工具列表与切换按钮，避免重算整棵会话树和重绘全部 SVG 图表
-    if (dom.drawerToolMetricGroup) {
-      dom.drawerToolMetricGroup.addEventListener('click', function (e) {
-        var btn = e.target.closest('.seg-btn[data-drawer-tool-metric]');
-        if (!btn || !state.drawer) return;
-        var mode = btn.getAttribute('data-drawer-tool-metric');
-        if ((mode !== 'calls' && mode !== 'tokens' && mode !== 'dur') || state.drawerToolMetric === mode) return;
-        state.drawerToolMetric = mode;
-        if (typeof App.rerenderDrawerToolsOnly === 'function') App.rerenderDrawerToolsOnly();
-        else if (typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
-      });
-    }
-    if (dom.trendModeGroup) {
-      dom.trendModeGroup.addEventListener('click', function (e) {
-        var btn = e.target.closest('.seg-btn[data-trend-mode]');
-        if (!btn || !state.agg) return;
-        var mode = btn.getAttribute('data-trend-mode');
-        if ((mode !== 'split' && mode !== 'cumulative') || state.trendMode === mode) return;
-        state.trendMode = mode;
-        App.renderTrendChart(state.agg);
-        if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
-      });
-    }
-    if (dom.heatmapScopeGroup) {
-      dom.heatmapScopeGroup.addEventListener('click', function (e) {
-        var btn = e.target.closest('.seg-btn[data-heatmap-scope]');
-        if (btn && typeof App.setHeatmapScope === 'function') App.setHeatmapScope(btn.getAttribute('data-heatmap-scope'));
-      });
-    }
-    if (dom.heatmapMetricGroup) {
-      dom.heatmapMetricGroup.addEventListener('click', function (e) {
-        var btn = e.target.closest('.seg-btn[data-heatmap-metric]');
-        if (btn && typeof App.setHeatmapMetric === 'function') App.setHeatmapMetric(btn.getAttribute('data-heatmap-metric'));
-      });
-    }
+    bindSegGroupClick(dom.drawerToolMetricGroup, 'data-drawer-tool-metric', function (mode) {
+      if (!state.drawer || (mode !== 'calls' && mode !== 'tokens' && mode !== 'dur') || state.drawerToolMetric === mode) return;
+      state.drawerToolMetric = mode;
+      if (typeof App.rerenderDrawerToolsOnly === 'function') App.rerenderDrawerToolsOnly();
+      else if (typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
+    });
+    bindSegGroupClick(dom.trendModeGroup, 'data-trend-mode', function (mode) {
+      if (!state.agg || (mode !== 'split' && mode !== 'cumulative') || state.trendMode === mode) return;
+      state.trendMode = mode;
+      App.renderTrendChart(state.agg);
+      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
+    });
+    bindSegGroupClick(dom.speedModelsModeGroup, 'data-speed-rank', function (m) {
+      if (typeof App.setSpeedModelsMode === 'function') App.setSpeedModelsMode(m);
+    });
+    bindSegGroupClick(dom.heatmapScopeGroup, 'data-heatmap-scope', function (m) {
+      if (typeof App.setHeatmapScope === 'function') App.setHeatmapScope(m);
+    });
+    bindSegGroupClick(dom.heatmapMetricGroup, 'data-heatmap-metric', function (m) {
+      if (typeof App.setHeatmapMetric === 'function') App.setHeatmapMetric(m);
+    });
     if (typeof App.bindHeatmapBandHover === 'function') App.bindHeatmapBandHover();
   }
 
@@ -180,15 +176,23 @@
     }
     if (e.key !== 'Escape') return;
     if (state.pricingModalOpen) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
       App.closePricingModal();
     } else if (state.syncGuideOpen) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
       App.closeSyncGuideModal();
+    } else if (state.drawer) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      App.closeDrawer();
     } else if (state.activePopover) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
       var prev = state.activePopover;
       App.closeAllPopovers(null);
       focusPopoverTrigger(prev);
-    } else if (state.drawer) {
-      App.closeDrawer();
+    } else if (state.quotaPopoverOpen) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof App.setQuotaPopoverOpen === 'function') App.setQuotaPopoverOpen(false);
+      if (dom.quotaCollapseBtn && typeof dom.quotaCollapseBtn.focus === 'function') dom.quotaCollapseBtn.focus();
     }
   }
 
@@ -208,16 +212,19 @@
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(function () {
         resizeTimer = null;
-        App.redrawChartsOnly();
+        App.redrawChartsOnly({ resizeOnly: true });
         App.updateQuickNavIndicator(true);
       }, 200);
     });
   }
 
   function bindEvents() {
-    dom.themeToggleBtn.addEventListener('click', function () {
-      App.applyTheme(App.getTheme() === 'dark' ? 'light' : 'dark', true);
-    });
+    App.bindUiTooltips();
+    if (dom.themeToggleBtn) {
+      dom.themeToggleBtn.addEventListener('click', function () {
+        App.applyTheme(App.getTheme() === 'dark' ? 'light' : 'dark', true);
+      });
+    }
     bindSyncAndGuideEvents();
     bindInfoPopoverButton(dom.speedInfoWrap, dom.speedInfoBtn, 'speedInfo');
     bindInfoPopoverButton(dom.toolsInfoWrap, dom.toolsInfoBtn, 'toolsInfo');
@@ -233,6 +240,32 @@
     bindViewportResize();
   }
 
+  function bootstrapOnlineServices(savedAutoSec, bootAutoSyncSeq, bootPricingSeq) {
+    App.probeSyncHealth().then(function (ok) {
+      var userChangedAutoSync = typeof App.getAutoSyncMutationSeq === 'function' &&
+        App.getAutoSyncMutationSeq() !== bootAutoSyncSeq;
+      if (!userChangedAutoSync) {
+        if (ok && savedAutoSec > 0) {
+          state.autoSyncSec = savedAutoSec;
+          App.syncAutoSyncUI();
+          App.scheduleNextAutoSync();
+        } else if (!ok && state.autoSyncSec > 0) {
+          state.autoSyncSec = 0;
+          App.syncAutoSyncUI();
+        }
+      }
+      var afterSettings = (ok && typeof App.hydrateSettingsFromServer === 'function')
+        ? App.hydrateSettingsFromServer({ sinceSeq: bootPricingSeq })
+        : Promise.resolve(false);
+      // 仅在用户显式开启「启动时自动联网同步参考价」时才联网同步；数据同步与加载不再并行触发价格/汇率同步
+      afterSettings.then(function () {
+        if (state.pricing && state.pricing.autoSync && typeof App.maybeInitLivePricing === 'function') {
+          App.maybeInitLivePricing();
+        }
+      });
+    });
+  }
+
   function init() {
     App.cacheDom();
     if (typeof App.readSavedPageSize === 'function') {
@@ -240,39 +273,21 @@
       if (dom.pageSizeSelect) dom.pageSizeSelect.value = String(state.pageSize);
     }
     App.loadPricingConfig();
-    var bootPricingSeq = typeof App.getPricingMutationSeq === 'function'
-      ? App.getPricingMutationSeq()
-      : 0;
+    var bootPricingSeq = typeof App.getPricingMutationSeq === 'function' ? App.getPricingMutationSeq() : 0;
     App.syncCurrencyToggleUI();
     App.syncTableTabUI();
     App.applyTheme(App.getTheme(), false);
     bindEvents();
 
     var savedAutoSec = App.readSavedAutoSyncSec();
+    var bootAutoSyncSeq = typeof App.getAutoSyncMutationSeq === 'function' ? App.getAutoSyncMutationSeq() : 0;
     state.autoSyncSec = savedAutoSec;
     state.lastSyncDoneAt = Date.now();
     App.syncAutoSyncUI();
 
-    App.probeSyncHealth().then(function (ok) {
-      if (ok && savedAutoSec > 0) {
-        state.autoSyncSec = savedAutoSec;
-        App.syncAutoSyncUI();
-        App.scheduleNextAutoSync();
-      } else if (!ok && state.autoSyncSec > 0) {
-        state.autoSyncSec = 0;
-        App.syncAutoSyncUI();
-      }
-      var afterSettings = (ok && typeof App.hydrateSettingsFromServer === 'function')
-        ? App.hydrateSettingsFromServer({ sinceSeq: bootPricingSeq })
-        : Promise.resolve(false);
-      afterSettings.then(function () {
-        if (state.pricing && state.pricing.autoSync && typeof App.maybeInitLivePricing === 'function') {
-          App.maybeInitLivePricing();
-        }
-      });
-    });
-
+    bootstrapOnlineServices(savedAutoSec, bootAutoSyncSeq, bootPricingSeq);
     App.tryBootstrapInitialData();
+    if (typeof App.initQuota === 'function') App.initQuota();
   }
 
   if (document.readyState === 'loading') {

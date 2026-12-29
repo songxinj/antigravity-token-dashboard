@@ -1,0 +1,214 @@
+/* ==========================================================================
+   共享区块空状态组件（工具用量分析 / 输出速度趋势与分布 / 模型速度排行）
+   ========================================================================== */
+.panel-empty {
+  --empty-accent: var(--accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 34px 24px 32px;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  background:
+    radial-gradient(380px 180px at 50% 0%, color-mix(in srgb, var(--empty-accent) 8%, transparent), transparent 72%),
+    radial-gradient(var(--grid-pattern-color) 1px, transparent 1px);
+  background-size: 100% 100%, 18px 18px;
+  background-position: 0 0, center top;
+  animation: fadeIn 0.2s ease both;
+}
+
+.panel-empty.is-throughput {
+  --empty-accent: var(--c-speed);
+}
+
+.panel-empty.is-compact {
+  padding: 26px 24px 24px;
+}
+
+.chart-card > .panel-empty {
+  flex: 1;
+  min-height: 220px;
+}
+
+.panel-empty.is-table {
+  padding: 28px 20px 26px;
+  border-radius: 0 0 10px 10px;
+}
+
+html[data-theme="light"] .panel-empty {
+  background:
+    radial-gradient(380px 180px at 50% 0%, color-mix(in srgb, var(--empty-accent) 6%, transparent), transparent 72%),
+    radial-gradient(rgba(15, 23, 42, 0.042) 1px, transparent 1px);
+  background-size: 100% 100%, 18px 18px;
+  background-position: 0 0, center top;
+}
+
+.panel-empty[hidden],
+.panel-empty-dims[hidden],
+.panel-empty-actions[hidden],
+.panel-empty-btn[hidden] {
+  display: none;
+}
+
+.panel-empty-visual {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 13px;
+}
+
+.panel-empty.is-compact .panel-empty-visual {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 11px;
+}
+
+.panel-empty-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 17px;
+  border: 1px dashed color-mix(in srgb, var(--empty-accent) 32%, var(--border-strong));
+  background: color-mix(in srgb, var(--empty-accent) 4%, transparent);
+}
+
+.panel-empty.is-compact .panel-empty-ring {
+  border-radius: 15px;
+}
+
+.panel-empty-badge {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  color: var(--empty-accent);
+  background: linear-gradient(155deg, color-mix(in srgb, var(--empty-accent) 14%, var(--surface)), var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--empty-accent) 26%, var(--border));
+  box-shadow: 0 10px 22px -12px color-mix(in srgb, var(--empty-accent) 48%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.panel-empty.is-compact .panel-empty-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+
+html[data-theme="light"] .panel-empty-badge {
+  background: linear-gradient(155deg, #ffffff 0%, color-mix(in srgb, var(--empty-accent) 8%, #ffffff) 100%);
+  border-color: color-mix(in srgb, var(--empty-accent) 24%, transparent);
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--empty-accent) 32%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.panel-empty-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.panel-empty.is-compact .panel-empty-title {
+  font-size: 14px;
+}
+
+.panel-empty-desc {
+  margin: 6px 0 0;
+  max-width: 540px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.panel-empty-dims {
+  margin-top: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.panel-empty-dim {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.panel-empty-dim svg {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.panel-empty-actions {
+  margin-top: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.panel-empty-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 31px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.panel-empty-btn:hover {
+  border-color: color-mix(in srgb, var(--empty-accent) 44%, var(--border-strong));
+  background: var(--surface-hover);
+  color: var(--text);
+  transform: translateY(-1px);
+}
+
+.panel-empty-btn.is-primary {
+  border-color: color-mix(in srgb, var(--empty-accent) 34%, transparent);
+  background: color-mix(in srgb, var(--empty-accent) 12%, transparent);
+  color: var(--empty-accent);
+  font-weight: 600;
+}
+
+html[data-theme="light"] .panel-empty-btn.is-primary {
+  color: color-mix(in srgb, var(--empty-accent) 88%, #0f172a);
+}
+
+.panel-empty-btn.is-primary:hover {
+  border-color: var(--empty-accent);
+  background: color-mix(in srgb, var(--empty-accent) 20%, transparent);
+  box-shadow: 0 6px 16px -10px color-mix(in srgb, var(--empty-accent) 55%, transparent);
+}
+
+.panel-empty-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .panel-empty { padding: 26px 16px 24px; }
+  .panel-empty.is-compact { padding: 22px 16px 20px; }
+}

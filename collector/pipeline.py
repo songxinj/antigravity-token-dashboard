@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
-from collector import sources as _sources_facade
 from collector.cache import save_collect_cache
 from collector.ingest.sources import _extract_single_conversation as _ingest_extract_single
 from collector.core.constants import (
@@ -80,10 +81,11 @@ def _pipeline_extract_single(
     prev_inc_state: dict[str, Any] | None = None,
 ) -> Any:
     """Honor `collector.sources.collect_native_db_raw` patches while forwarding P2 incremental state."""
+    sources_mod = sys.modules.get("collector.sources") or importlib.import_module("collector.sources")
     return _ingest_extract_single(
         conv_id, db_candidates, transcript_path,
         need_first_user=need_first_user, fallback_meta_ts=fallback_meta_ts,
-        max_valid_ts=max_valid_ts, collect_native_fn=_sources_facade.collect_native_db_raw,
+        max_valid_ts=max_valid_ts, collect_native_fn=sources_mod.collect_native_db_raw,
         prev_extracted=prev_extracted, prev_inc_state=prev_inc_state,
     )
 

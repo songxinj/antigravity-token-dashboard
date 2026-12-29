@@ -129,17 +129,12 @@ class SqliteHttpRoutesTests(SqliteHttpApiBase):
         st_d304, _, _ = self._req("GET", det_url, headers={"If-None-Match": hdrs_d.get("etag") or ""})
         self.assertEqual(st_d304, 304)
 
-        st_csv, hdrs_csv, raw_csv = self._req(
+        st_csv, _, _ = self._req(
             "GET",
             "/api/export/conversations.csv?preset=all&tz_offset=-480",
             headers={"Accept-Encoding": "gzip"},
         )
-        self.assertEqual(st_csv, 200)
-        self.assertIn("text/csv", hdrs_csv.get("content-type", ""))
-        self.assertIn("attachment;", hdrs_csv.get("content-disposition", ""))
-        csv_bytes = gzip.decompress(raw_csv) if hdrs_csv.get("content-encoding") == "gzip" else raw_csv
-        self.assertTrue(csv_bytes.startswith(b"\xef\xbb\xbf"))
-        self.assertIn("'=CMD|", csv_bytes.decode("utf-8-sig"))
+        self.assertEqual(st_csv, 404)
 
         st_hm, _, raw_hm = self._req(
             "GET",
@@ -216,7 +211,6 @@ class SqliteHttpRoutesTests(SqliteHttpApiBase):
             "/api/overview?preset=all",
             "/api/conversations?preset=all",
             "/api/conversations/conv-root-1?preset=all",
-            "/api/export/conversations.csv?preset=all",
         )
         for ep in endpoints:
             for site in ("cross-site", "same-site"):

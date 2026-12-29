@@ -22,6 +22,7 @@ from collector.core.constants import (
     UNKNOWN_MODEL,
 )
 from collector.core.locks import interprocess_file_lock
+from collector.core.math_utils import percentile_linear
 from collector.core.model_norm import infer_model_ctx_limit, normalize_model_name
 from collector.core.proto import (
     decode_proto_str,
@@ -55,6 +56,7 @@ from collector.core.sqlite_io import (
     is_missing_table_error,
     is_transient_sqlite_error,
     run_sqlite_ro_with_retry,
+    sqlite_ro_snapshot,
 )
 
 __all__ = [
@@ -100,9 +102,11 @@ __all__ = [
     "parse_fields_and_repeated_varints",
     "parse_timestamp_float",
     "parse_timestamp_sec",
+    "percentile_linear",
     "proto_nonneg_int",
     "read_varint",
     "run_sqlite_ro_with_retry",
     "safe_nonneg_int",
+    "sqlite_ro_snapshot",
     "to_signed_int64",
 ]

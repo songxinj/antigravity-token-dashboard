@@ -6,11 +6,20 @@
   var state = App.state;
 
   var PRICING_DEBOUNCE_MS = 150;
+  var PRICING_SEARCH_DEBOUNCE_MS = 120;
+  var pricingSearchDebounceTimer = null;
 
   function cancelPendingPricingDebounce() {
     if (state.pricingDebounceTimer) {
       clearTimeout(state.pricingDebounceTimer);
       state.pricingDebounceTimer = null;
+    }
+  }
+
+  function cancelPendingPricingSearchDebounce() {
+    if (pricingSearchDebounceTimer) {
+      clearTimeout(pricingSearchDebounceTimer);
+      pricingSearchDebounceTimer = null;
     }
   }
 
@@ -95,7 +104,10 @@
     var valid = sanitized !== null;
     if (field) field.classList.toggle('is-invalid', !valid);
     if (!valid) return false;
+    var defaultRate = (App.PRICING_CATALOG && App.PRICING_CATALOG.defaultUsdCnyRate) || App.DEFAULT_USD_CNY_RATE;
+    var baseRate = (state.pricing.live && state.pricing.live.rate !== null) ? state.pricing.live.rate : defaultRate;
     state.pricing.rate = sanitized;
+    state.pricing.rateCustom = Math.abs(sanitized - baseRate) > 1e-6;
     if (deferRender) schedulePricingModalUpdate();
     else applyPricingChange(true);
     return true;
@@ -128,6 +140,7 @@
 
   function closePricingModal() {
     if (!state.pricingModalOpen) return;
+    cancelPendingPricingSearchDebounce();
     var hadPending = Boolean(state.pricingDebounceTimer);
     cancelPendingPricingDebounce();
     if (hadPending) {
@@ -231,7 +244,7 @@
     if (dom.pricingResetBtn) {
       dom.pricingResetBtn.addEventListener('click', function () {
         cancelPendingPricingDebounce();
-        App.resetPricingToDefault();
+        App.resetPricingToDefault({ skipSave: true });
         applyPricingChange(false);
         App.updatePricingModalHeaderMeta();
         App.showToast('已恢复默认参考单价与汇率');
@@ -248,7 +261,11 @@
       dom.pricingSearchInput.addEventListener('input', function () {
         flushPricingDebounce();
         state.pricingSearch = dom.pricingSearchInput.value || '';
-        App.renderPricingModalTable();
+        cancelPendingPricingSearchDebounce();
+        pricingSearchDebounceTimer = setTimeout(function () {
+          pricingSearchDebounceTimer = null;
+          if (state.pricingModalOpen) App.renderPricingModalTable(null, { reuseGroups: true });
+        }, PRICING_SEARCH_DEBOUNCE_MS);
       });
       dom.pricingSearchInput.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') e.preventDefault();
@@ -263,14 +280,11 @@
     bindPricingTableBodyEvents();
   }
 
-  App.PRICING_DEBOUNCE_MS = PRICING_DEBOUNCE_MS;
   App.syncDashboardAfterPricing = syncDashboardAfterPricing;
   App.flushPricingDebounce = flushPricingDebounce;
   App.applyPricingChange = applyPricingChange;
   App.commitPricingInput = commitPricingInput;
   App.commitPricingRateInput = commitPricingRateInput;
-  App.openPricingModal = openPricingModal;
   App.closePricingModal = closePricingModal;
-  App.setCurrency = setCurrency;
   App.bindPricingControls = bindPricingControls;
 })(typeof window !== 'undefined' ? window : globalThis);

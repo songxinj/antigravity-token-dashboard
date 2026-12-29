@@ -109,9 +109,6 @@
       dom.convSearchInput.setAttribute('aria-label', isTool ? '搜索工具名称或分类' : (isModel ? '搜索模型名称' : '搜索会话（标题、ID、工作区、主要模型、子代理）'));
       if (dom.convSearchClear) dom.convSearchClear.hidden = !val;
     }
-    if (dom.exportCsvBtn) {
-      dom.exportCsvBtn.title = isTool ? '导出当前筛选与排序后的工具汇总为 CSV' : (isModel ? '导出当前筛选与排序后的模型汇总为 CSV' : '导出当前筛选与排序后的全部会话（子代理已合并）为 CSV');
-    }
     syncTableTabMeta();
   }
 
@@ -162,13 +159,13 @@
     var state = App.state;
     var dom = App.dom;
     cancelTableSearchDebounce();
-    dom.convSearchInput.value = '';
-    dom.convSearchClear.hidden = true;
+    if (dom.convSearchInput) dom.convSearchInput.value = '';
+    if (dom.convSearchClear) dom.convSearchClear.hidden = true;
     if (state.tableTab === 'model') state.modelTableSearch = '';
     else if (state.tableTab === 'tool') state.toolTableSearch = '';
     else state.search = '';
     executeActiveTableSearch();
-    if (refocus) dom.convSearchInput.focus();
+    if (refocus && dom.convSearchInput) dom.convSearchInput.focus();
   }
 
   function bindSortHeaderGroup(headers, attrName, onTrigger) {
@@ -186,12 +183,14 @@
       var titleEl = tr.querySelector('.cell-title-text');
       App.openDrawer(Number(tr.getAttribute('data-conv-idx')), tr.getAttribute('data-conv-id') || '', titleEl ? titleEl.textContent : '');
     }
-    dom.convTableBody.addEventListener('click', function (e) { activateConvRow(e.target.closest('tr[data-conv-idx]')); });
-    dom.convTableBody.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      var tr = e.target.closest('tr[data-conv-idx]');
-      if (tr) { e.preventDefault(); activateConvRow(tr); }
-    });
+    if (dom.convTableBody) {
+      dom.convTableBody.addEventListener('click', function (e) { activateConvRow(e.target.closest('tr[data-conv-idx]')); });
+      dom.convTableBody.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        var tr = e.target.closest('tr[data-conv-idx]');
+        if (tr) { e.preventDefault(); activateConvRow(tr); }
+      });
+    }
     if (dom.modelTableBody) {
       dom.modelTableBody.addEventListener('click', function (e) {
         var tr = e.target.closest('tr[data-model-idx]');
@@ -203,16 +202,18 @@
         if (tr && typeof App.toggleSoloModel === 'function') { e.preventDefault(); App.toggleSoloModel(Number(tr.getAttribute('data-model-idx'))); }
       });
     }
-    dom.paginationControls.addEventListener('click', function (e) {
-      var btn = e.target.closest('button[data-page]');
-      if (!btn || btn.disabled) return;
-      var page = Number(btn.getAttribute('data-page'));
-      var role = btn.getAttribute('data-role');
-      if (isNaN(page) || page < 1) return;
-      cancelTableSearchDebounce();
-      state.page = page;
-      App.refreshServerConversations().then(function (rendered) { if (rendered) App.restorePaginationFocus(role); });
-    });
+    if (dom.paginationControls) {
+      dom.paginationControls.addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-page]');
+        if (!btn || btn.disabled) return;
+        var page = Number(btn.getAttribute('data-page'));
+        var role = btn.getAttribute('data-role');
+        if (isNaN(page) || page < 1) return;
+        cancelTableSearchDebounce();
+        state.page = page;
+        App.refreshServerConversations().then(function (rendered) { if (rendered) App.restorePaginationFocus(role); });
+      });
+    }
   }
 
   function bindTableSortGroups(dom, state) {
@@ -224,7 +225,6 @@
       else { state.sortKey = key; state.sortDir = STRING_SORT_KEYS[key] ? 'asc' : 'desc'; }
       state.page = 1;
       App.applyTableFilterSortAndRender();
-      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     });
     bindSortHeaderGroup(dom.modelSortHeaders, 'data-model-sort', function (key) {
       if (!state.agg) return;
@@ -232,7 +232,6 @@
       if (state.modelSortKey === key) state.modelSortDir = state.modelSortDir === 'desc' ? 'asc' : 'desc';
       else { state.modelSortKey = key; state.modelSortDir = key === 'name' ? 'asc' : 'desc'; }
       App.applyModelTableFilterSortAndRender();
-      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     });
     bindSortHeaderGroup(dom.toolSortHeaders, 'data-tool-sort', function (key) {
       if (!state.agg) return;
@@ -240,7 +239,6 @@
       if (state.toolSortKey === key) state.toolSortDir = state.toolSortDir === 'desc' ? 'asc' : 'desc';
       else { state.toolSortKey = key; state.toolSortDir = (key === 'name' || key === 'categoryLabel') ? 'asc' : 'desc'; }
       if (typeof App.applyToolTableFilterSortAndRender === 'function') App.applyToolTableFilterSortAndRender();
-      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
     });
   }
 
@@ -253,26 +251,25 @@
         if (btn) switchTableTab(btn.getAttribute('data-table-tab'));
       });
     }
-    dom.convSearchInput.addEventListener('input', function () {
-      var val = dom.convSearchInput.value || '';
-      if (state.tableTab === 'model') state.modelTableSearch = val;
-      else if (state.tableTab === 'tool') state.toolTableSearch = val;
-      else state.search = val;
-      dom.convSearchClear.hidden = !val;
-      scheduleTableSearch();
-    });
-    dom.convSearchInput.addEventListener('keydown', function (e) {
-      var curSearch = state.tableTab === 'tool' ? state.toolTableSearch : (state.tableTab === 'model' ? state.modelTableSearch : state.search);
-      if (e.key === 'Escape' && curSearch) {
-        e.preventDefault();
-        e.stopPropagation();
-        clearTableSearch(true);
-      }
-    });
-    dom.convSearchClear.addEventListener('click', function () { clearTableSearch(true); });
-    dom.exportCsvBtn.addEventListener('click', function () {
-      if (typeof App.exportFilteredCsv === 'function') App.exportFilteredCsv();
-    });
+    if (dom.convSearchInput) {
+      dom.convSearchInput.addEventListener('input', function () {
+        var val = dom.convSearchInput.value || '';
+        if (state.tableTab === 'model') state.modelTableSearch = val;
+        else if (state.tableTab === 'tool') state.toolTableSearch = val;
+        else state.search = val;
+        if (dom.convSearchClear) dom.convSearchClear.hidden = !val;
+        scheduleTableSearch();
+      });
+      dom.convSearchInput.addEventListener('keydown', function (e) {
+        var curSearch = state.tableTab === 'tool' ? state.toolTableSearch : (state.tableTab === 'model' ? state.modelTableSearch : state.search);
+        if (e.key === 'Escape' && curSearch) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearTableSearch(true);
+        }
+      });
+    }
+    if (dom.convSearchClear) dom.convSearchClear.addEventListener('click', function () { clearTableSearch(true); });
     bindTableSortGroups(dom, state);
     bindTableRowInteractions(dom, state);
     if (dom.pageSizeSelect) {
@@ -280,47 +277,24 @@
     }
   }
 
-  function normalizePageSize(val) {
-    var opts = App.PAGE_SIZE_OPTIONS || [10, 20, 50, 100];
-    var n = Math.floor(Number(val));
-    for (var i = 0; i < opts.length; i++) {
-      if (opts[i] === n) return n;
-    }
-    return App.PAGE_SIZE || 10;
-  }
-
-  function readSavedPageSize() {
-    try {
-      var raw = localStorage.getItem(App.PAGE_SIZE_STORAGE_KEY);
-      if (raw !== null && raw !== '') return normalizePageSize(raw);
-    } catch (e) {}
-    return App.PAGE_SIZE || 10;
-  }
-
   function setPageSize(nextSize) {
     var state = App.state;
     var dom = App.dom;
-    var valid = normalizePageSize(nextSize);
+    var valid = typeof App.normalizePageSize === 'function' ? App.normalizePageSize(nextSize) : (App.PAGE_SIZE || 10);
     if (dom.pageSizeSelect) dom.pageSizeSelect.value = String(valid);
     try { localStorage.setItem(App.PAGE_SIZE_STORAGE_KEY, String(valid)); } catch (e) {}
     if (state.pageSize === valid) return;
     cancelTableSearchDebounce();
     state.pageSize = valid;
     state.page = 1;
-    if (state.raw) {
-      App.applyTableFilterSortAndRender();
-      if (typeof App.scheduleUrlStateSync === 'function') App.scheduleUrlStateSync();
-    }
+    if (state.raw) App.applyTableFilterSortAndRender();
   }
 
   App.syncTableTabMeta = syncTableTabMeta;
   App.syncTableTabUI = syncTableTabUI;
-  App.cancelTableSearchDebounce = cancelTableSearchDebounce;
   App.flushTableSearchDebounce = flushTableSearchDebounce;
   App.switchTableTab = switchTableTab;
   App.scheduleTableSearch = scheduleTableSearch;
-  App.clearTableSearch = clearTableSearch;
-  App.readSavedPageSize = readSavedPageSize;
   App.setPageSize = setPageSize;
   App.bindTable = bindTable;
 })(typeof window !== 'undefined' ? window : globalThis);

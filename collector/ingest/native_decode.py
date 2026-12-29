@@ -49,6 +49,7 @@ class _PendingGenRow(NamedTuple):
     out_t: int
     dur_s: int | float
     row_ctx_limit: int
+    ttft_s: float = 0.0
 
 
 def _extract_timing_and_ctx(tb: Any, valid_upper: int) -> tuple[int | None, int]:
@@ -144,7 +145,8 @@ def _decode_single_gen_blob(
     emb_ts, row_ctx_limit = _extract_timing_and_ctx(w.get(C.PB_WRAPPED_TIMING_CTX), valid_upper)
     direct_ts = _resolve_direct_step_ts(emb_ts, step_indices, tables, sorted_step_idxs, sorted_step_ts, valid_upper)
     dur_s = _compute_gen_duration_sec(top_fields, w, out_t)
-    return _PendingGenRow(ord_i, step_indices, direct_ts, model, inp_t, cch_t, out_t, dur_s, row_ctx_limit)
+    ttft_s = parse_duration_sec(w.get(C.PB_WRAPPED_TTFT)) if dur_s > 0 else None
+    return _PendingGenRow(ord_i, step_indices, direct_ts, model, inp_t, cch_t, out_t, dur_s, row_ctx_limit, ttft_s or 0.0)
 
 
 def _resolve_pending_row_ts(
@@ -240,7 +242,7 @@ def _decode_gen_metadata_rows_with_limits(
             continue
         latest_ctx_limit = _update_model_ctx_limit(row, limit_by_model, latest_ctx_limit, has_any_reported)
         step_sort_key = min(row.step_indices) if row.step_indices else row.ord_i
-        rec = RawRecord(ts, row.model, row.inp_t, row.cch_t, row.out_t, row.dur_s, C.KIND_REGULAR)
+        rec = RawRecord(ts, row.model, row.inp_t, row.cch_t, row.out_t, row.dur_s, C.KIND_REGULAR, row.ttft_s)
         ordered_records.append((step_sort_key, len(ordered_records), rec))
         if gen_turns_out is not None and row.step_indices:
             gen_turns_out.append((row.step_indices, row.model, row.inp_t, row.cch_t, row.out_t))

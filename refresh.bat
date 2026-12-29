@@ -1,10 +1,14 @@
 @echo off
 setlocal DisableDelayedExpansion
 set "ERRORLEVEL="
-cd /d "%~dp0" 2>nul || pushd "%~dp0" || (
-    echo [ERROR] Failed to enter script directory: "%~dp0"
-    pause
-    exit /b 1
+set "USED_PUSHD=0"
+cd /d "%~dp0" 2>nul
+if errorlevel 1 (
+    pushd "%~dp0" && set "USED_PUSHD=1" || (
+        echo [ERROR] Failed to enter script directory: "%~dp0"
+        pause
+        exit /b 1
+    )
 )
 title Antigravity Token Dashboard
 
@@ -34,7 +38,7 @@ if not defined PY_CMD goto no_python
 if "%WT_CHILD%"=="1" goto skip_wt
 if defined WT_SESSION goto skip_wt
 %PY_CMD% -B -m server_core.win_terminal "%~nx0" >nul 2>&1
-if "%errorlevel%"=="0" exit /b 0
+if "%errorlevel%"=="0" goto exit_ok
 :skip_wt
 
 if not defined PORT set "PORT=8765"
@@ -48,43 +52,35 @@ if "%ERR%"=="3" goto invalid_port
 set "BASE_URL=http://127.0.0.1:%PORT%"
 echo [INFO] Checking local dashboard status on %BASE_URL% ...
 if "%ERR%"=="0" goto sync_running
-if not "%ERR%"=="10" goto port_in_use
+if "%ERR%"=="2" goto port_in_use
+if not "%ERR%"=="10" goto probe_failed
 
 echo [INFO] Collecting local Antigravity token usage data and starting server on %BASE_URL% ...
 %PY_CMD% server.py --port %PORT% --sync-on-start --allow-missing-default-root
 set "ERR=%errorlevel%"
 if not "%ERR%"=="0" goto server_failed
-exit /b 0
+goto exit_ok
 
 :sync_running
 echo [INFO] Local dashboard server is already running on %BASE_URL%.
 echo [INFO] Triggering POST /api/sync ...
-set "SYNC_TRY=0"
-
-:sync_retry_loop
-set /a SYNC_TRY+=1
-%PY_CMD% -B -c "import sys,json,http.client as h; c=h.HTTPConnection('127.0.0.1',int(sys.argv[1]),timeout=180); c.request('POST','/api/sync',b'',{'Content-Length':'0','Content-Type':'application/json'}); r=c.getresponse(); raw=r.read(1048576); st=r.status; c.close(); d=(json.loads(raw.decode('utf-8','replace')) if st in (200,422) else {}); empty_def=(st==422 and d.get('code')=='MISSING_DEFAULT_ROOT'); print('[INFO] /api/sync HTTP 200 (mode={0}, records={1}, elapsed={2}ms, cache={3}/{4})'.format(d.get('mode','incremental'), d.get('records','?'), d.get('elapsed_ms', d.get('duration_ms','?')), d.get('cache_hits','?'), d.get('cache_misses','?'))) if st==200 else (print('[INFO] No local Antigravity conversation directory detected yet; opening dashboard in empty mode.') if empty_def else print('[INFO] /api/sync HTTP {0}'.format(st))); sys.exit(0 if (st==200 or empty_def) else (2 if st==409 else 1))" "%PORT%"
+%PY_CMD% -B -m server_core.launcher_probe --sync
 set "ERR=%errorlevel%"
-if "%ERR%"=="0" goto open_browser
-if "%ERR%"=="2" (
-    if %SYNC_TRY% LSS 4 (
-        echo [INFO] Sync already in progress, waiting 0.5s before retry ^(%SYNC_TRY%/3^)...
-        %PY_CMD% -B -c "import time; time.sleep(0.5)"
-        goto sync_retry_loop
-    )
-    echo [INFO] Sync still in progress on server; opening dashboard.
-    goto open_browser
-)
-goto sync_failed
+if not "%ERR%"=="0" goto sync_failed
 
 :open_browser
 echo [INFO] Opening dashboard at %BASE_URL%/ ...
 start "" "%BASE_URL%/"
+goto exit_ok
+
+:exit_ok
+if "%USED_PUSHD%"=="1" popd
 exit /b 0
 
 :no_python
 echo [ERROR] Python 3.9+ was not found in PATH (tried 'python', 'py -3', and 'python3').
 pause
+if "%USED_PUSHD%"=="1" popd
 exit /b 1
 
 :invalid_port
@@ -92,20 +88,30 @@ setlocal EnableDelayedExpansion
 echo [ERROR] Invalid PORT value: "!PORT!". Expected an integer between 1 and 65535.
 endlocal
 pause
+if "%USED_PUSHD%"=="1" popd
 exit /b 1
 
 :port_in_use
 echo [ERROR] 127.0.0.1:%PORT% is already in use by another process (not Antigravity Token Dashboard).
 echo [ERROR] Please free port %PORT% or set a different PORT environment variable (e.g. set PORT=8766).
 pause
+if "%USED_PUSHD%"=="1" popd
 exit /b 1
+
+:probe_failed
+echo [ERROR] Failed to probe local port %PORT% (exit code %ERR%). Check Python environment permissions.
+pause
+if "%USED_PUSHD%"=="1" popd
+exit /b %ERR%
 
 :sync_failed
 echo [ERROR] Failed to refresh running server via /api/sync (exit code %ERR%).
 pause
+if "%USED_PUSHD%"=="1" popd
 exit /b %ERR%
 
 :server_failed
 echo [ERROR] server.py exited with code %ERR%.
 pause
+if "%USED_PUSHD%"=="1" popd
 exit /b %ERR%

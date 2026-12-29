@@ -85,18 +85,22 @@ test('Zero write-then-read forced reflows across sparklines, speed charts, heatm
   const v4 = traceWriteBeforeRead([
     { name: 'drawerRequestChart', el: App.dom.drawerRequestChart },
     { name: 'drawerSpeedChart', el: App.dom.drawerSpeedChart },
+    { name: 'drawerTtftChart', el: App.dom.drawerTtftChart },
     { name: 'drawerChartCount', el: App.dom.drawerChartCount },
-    { name: 'drawerSpeedCount', el: App.dom.drawerSpeedCount }
+    { name: 'drawerSpeedCount', el: App.dom.drawerSpeedCount },
+    { name: 'drawerTtftCount', el: App.dom.drawerTtftCount }
   ], () => App.renderDrawerCharts({
     labels: ['#1', '#2', '#3'],
     values: [100, 200, 300],
     speeds: [20, 30, 40],
+    ttfts: [0.5, 1.2, null],
     durs: [1, 1, 1],
     validCount: 3,
+    ttftValidCount: 2,
     count: 3,
     hasSubs: false
   }));
-  assert.deepEqual(v4, [], 'renderDrawerCharts must read both chart widths before writing DOM');
+  assert.deepEqual(v4, [], 'renderDrawerCharts must read all chart widths before writing DOM');
 });
 
 test('render-model-table caches per-model speed quantiles across repeated pricing edits', () => {
@@ -201,4 +205,97 @@ test('charts-tooltip uses passive scroll/wheel, invokes onReset on hide, skips r
   tipEl.resetStyleWrites();
   Charts.tooltip.hide();
   assert.equal(tipEl.__styleWrites, 0, 'calling hide() when already hidden must skip redundant style writes');
+});
+
+test('Tooltip defers visibility until rAF transform, tools cat card tooltip resets on scroll, renderCharts honors resizeOnly, and board toggle patches locally', () => {
+  const { ctx, App, Charts, createMockElement } = createUISandbox();
+
+  let pendingRaf = null;
+  ctx.requestAnimationFrame = (fn) => { pendingRaf = fn; return 1; };
+  Charts.tooltip.show({ clientX: 120, clientY: 160 }, { id: 'card-a' }, (tip) => { tip.textContent = 'hello'; });
+  const tipEl = ctx.document.body.children.find((c) => c.getAttribute && c.getAttribute('data-charts-tooltip') === '1');
+  assert.equal(tipEl.style.visibility, 'hidden', 'tooltip must stay hidden until rAF positions transform');
+  assert.ok(typeof pendingRaf === 'function');
+  pendingRaf();
+  assert.equal(tipEl.style.visibility, 'visible');
+  assert.equal(tipEl.style.opacity, '1');
+  assert.match(tipEl.style.transform, /^translate3d\(\d+px,\d+px,0\)$/);
+  Charts.tooltip.hide();
+  assert.equal(tipEl.style.willChange, 'auto');
+  ctx.requestAnimationFrame = (fn) => { fn(); return 1; };
+
+  // Tools category card tooltip must pass onReset so wheel/scroll clears activeCatCard
+  const agg = initServerAggDataset(App, {
+    models: ['m1'],
+    workspaces: ['ws1'],
+    overview: {
+      tools: {
+        total_calls: 2, ok_calls: 2, error_calls: 0, cancelled_calls: 0, other_calls: 0,
+        total_dur_s: 1.5, total_tokens: 500, input: 200, cache_read: 200, output: 100,
+        active_tools: 1, active_convs: 1, main_calls: 2, sub_calls: 0,
+        items: [{ tool_idx: 0, name: 'run_command', calls: 2, ok_calls: 2, error_calls: 0, total_dur_s: 1.5, input: 200, cache_read: 200, output: 100, total_tokens: 500 }]
+      }
+    }
+  });
+  App.bindToolsInteractions();
+  App.renderToolsSection(agg);
+  let showCalls = 0;
+  let capturedReset = null;
+  const origShow = Charts.tooltip.show;
+  Charts.tooltip.show = (evt, el, buildFn, onReset) => {
+    showCalls += 1;
+    capturedReset = onReset;
+    return origShow(evt, el, buildFn, onReset);
+  };
+  const catCard = createMockElement('button', { 'data-cat-key': 'exec' });
+  catCard.classList.add('tools-cat-card');
+  App.dom.toolsCatGrid.dispatch('pointerover', { target: catCard, clientX: 50, clientY: 50 });
+  assert.equal(showCalls, 1);
+  assert.equal(typeof capturedReset, 'function', 'tools category tooltip must provide onReset callback');
+  Charts.tooltip.hide();
+  App.dom.toolsCatGrid.dispatch('pointerover', { target: catCard, clientX: 50, clientY: 50 });
+  assert.equal(showCalls, 2, 're-hovering same card after scroll/hide must show tooltip again');
+  Charts.tooltip.show = origShow;
+
+  // renderCharts with resizeOnly skips renderWorkspaceCard DOM rebuild
+  App.dom.chartWorkspaces = createMockElement('div', { id: 'chartWorkspaces' });
+  App.dom.workspacesSub = createMockElement('p', { id: 'workspacesSub' });
+  App.dom.chartWorkspaces.innerHTML = 'SENTINEL';
+  Charts.stackedBar = () => {};
+  Charts.line = () => {};
+  Charts.donut = () => {};
+  Charts.heatmap = () => {};
+  App.renderCharts(agg, { resizeOnly: true });
+  assert.equal(App.dom.chartWorkspaces.innerHTML, 'SENTINEL', 'resizeOnly must skip workspace HTML rebuild');
+
+  // Local incremental toggleToolsBoardDetail patches mounted .tools-item without wiping toolsBoard
+  const board = createMockElement('div');
+  const itemWrap = createMockElement('div');
+  itemWrap.classList.add('tools-item');
+  const tr = createMockElement('div', { 'data-tool-key': 'run_command', 'aria-expanded': 'false' });
+  tr.classList.add('tools-tr');
+  itemWrap.appendChild(tr);
+  board.appendChild(itemWrap);
+  const patchedOpen = App.toggleToolsBoardDetail(board, tr, agg.tools.items[0], true);
+  assert.equal(patchedOpen, true);
+  assert.equal(itemWrap.classList.contains('is-open'), true);
+  assert.equal(tr.getAttribute('aria-expanded'), 'true');
+  assert.ok(itemWrap.querySelector('.tools-detail'));
+  const patchedClose = App.toggleToolsBoardDetail(board, tr, null, false);
+  assert.equal(patchedClose, true);
+  assert.equal(itemWrap.classList.contains('is-open'), false);
+  assert.equal(tr.getAttribute('aria-expanded'), 'false');
+  assert.equal(itemWrap.querySelector('.tools-detail'), null);
+
+  // Heatmap band keyboard focusin/focusout toggles data-active-band on SVG
+  const hmSvg = createMockElement('svg');
+  App.dom.chartHeatmap.textContent = '';
+  App.dom.chartHeatmap.appendChild(hmSvg);
+  App.bindHeatmapBandHover();
+  const bandEl = createMockElement('div', { 'data-band-idx': '2', tabindex: '0' });
+  bandEl.classList.add('heat-band');
+  App.dom.heatmapInsights.dispatch('focusin', { target: bandEl });
+  assert.equal(hmSvg.getAttribute('data-active-band'), '2');
+  App.dom.heatmapInsights.dispatch('focusout', { target: bandEl, relatedTarget: null });
+  assert.equal(hmSvg.getAttribute('data-active-band'), null);
 });

@@ -14,6 +14,7 @@
     output: 'output',
     total: 'total',
     avgSpeed: 'speed',
+    avgTtft: 'ttft',
     last_ts: 'last_ts'
   };
   var MIN_QUERY_EPOCH = 0;
@@ -164,7 +165,7 @@
     pairs.push(['now_ts', quantizeMinuteFloor(rawNow)]);
   }
 
-  function buildOverviewUrl(opts) {
+  function buildOverviewQueryString(opts) {
     var o = Object.assign({ includeNowTs: true }, opts || {});
     var pairs = buildFilterQueryPairs(o);
     var hmScope = o.heatmapScope !== undefined ? o.heatmapScope : (state.heatmapScope || 'all');
@@ -174,8 +175,17 @@
         ensureHeatmapNowTsPair(pairs, o);
       }
     }
-    var qs = encodeQueryPairs(pairs);
+    return encodeQueryPairs(pairs);
+  }
+
+  function buildOverviewUrl(opts) {
+    var qs = buildOverviewQueryString(opts);
     return '/api/overview' + (qs ? ('?' + qs) : '');
+  }
+
+  function buildHeatmapUrl(opts) {
+    var qs = buildOverviewQueryString(opts);
+    return '/api/heatmap' + (qs ? ('?' + qs) : '');
   }
 
   function buildConversationsUrl(opts) {
@@ -203,18 +213,6 @@
     return '/api/conversations/' + encodeURIComponent(String(convId || '')) + '?' + encodeQueryPairs(pairs);
   }
 
-  function buildExportConversationsCsvUrl(opts) {
-    var o = Object.assign({}, opts || {}, { includeNowTs: false });
-    var pairs = buildFilterQueryPairs(o);
-    var search = (o.search !== undefined ? o.search : (state.search || '')).trim();
-    if (search) pairs.push(['search', search]);
-    var sortKey = o.sortKey !== undefined ? o.sortKey : state.sortKey;
-    var sortDir = (o.sortDir !== undefined ? o.sortDir : state.sortDir) === 'asc' ? 'asc' : 'desc';
-    pairs.push(['sort', mapSortKeyToApi(sortKey)]);
-    pairs.push(['dir', sortDir]);
-    return '/api/export/conversations.csv?' + encodeQueryPairs(pairs);
-  }
-
   App.ApiUrlBuilder = {
     SORT_KEY_TO_API: SORT_KEY_TO_API,
     mapSortKeyToApi: mapSortKeyToApi,
@@ -222,8 +220,8 @@
     encodeQueryPairs: encodeQueryPairs,
     buildFilterQueryPairs: buildFilterQueryPairs,
     buildOverviewUrl: buildOverviewUrl,
+    buildHeatmapUrl: buildHeatmapUrl,
     buildConversationsUrl: buildConversationsUrl,
-    buildConversationDetailUrl: buildConversationDetailUrl,
-    buildExportConversationsCsvUrl: buildExportConversationsCsvUrl
+    buildConversationDetailUrl: buildConversationDetailUrl
   };
 })(typeof window !== 'undefined' ? window : globalThis);

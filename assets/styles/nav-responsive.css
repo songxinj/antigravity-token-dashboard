@@ -1,142 +1,5 @@
 /* ==========================================================================
-   底部悬浮导览条 / 滚动条 / 响应式与减动效规则
-   ========================================================================== */
-.quick-nav-dock {
-  position: fixed;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  z-index: 35;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 38px;
-  padding: 4px;
-  max-width: calc(100vw - 20px);
-  border-radius: 999px;
-  background: var(--glass-strong);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-html[data-theme="light"] .quick-nav-dock {
-  background: var(--glass-strong);
-  border-color: var(--border-strong);
-  box-shadow: 0 10px 26px -10px rgba(24, 24, 27, 0.16), 0 2px 6px rgba(24, 24, 27, 0.05);
-}
-
-.quick-nav-dock[hidden] {
-  display: none;
-}
-
-.quick-nav-dock.is-obscured {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(10px);
-}
-
-.quick-nav-indicator {
-  position: absolute;
-  top: 4px;
-  left: 0;
-  height: 30px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  will-change: transform, width;
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), height 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
-}
-
-html[data-theme="dark"] .quick-nav-indicator {
-  background: var(--accent-soft);
-}
-
-.quick-nav-indicator.is-instant {
-  transition: none !important;
-}
-
-.qnav-btn {
-  position: relative;
-  z-index: 1;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.14s ease, color 0.18s ease;
-}
-
-.qnav-btn:hover {
-  color: var(--text);
-  background: var(--row-hover);
-}
-
-.qnav-btn.is-active {
-  background: transparent;
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.qnav-btn.is-active:hover {
-  background: transparent;
-}
-
-html[data-theme="dark"] .qnav-btn.is-active {
-  background: transparent;
-  color: var(--text);
-}
-
-.qnav-sep {
-  position: relative;
-  z-index: 1;
-  width: 1px;
-  height: 16px;
-  margin: 0 3px;
-  background: var(--border-strong);
-  flex-shrink: 0;
-}
-
-.qnav-top-btn {
-  position: relative;
-  z-index: 1;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--muted);
-  display: inline-grid;
-  place-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.qnav-top-btn:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-html[data-theme="dark"] .qnav-top-btn:hover {
-  color: var(--text);
-}
-
-/* 滚动条样式统一见 style.css */
-
-/* ==========================================================================
-   响应式
+   响应式与减动效规则（作为最后加载的层叠覆盖层；基础 Dock 样式位于 layout.css）
    ========================================================================== */
 @media (max-width: 1360px) {
   .filter-bar {
@@ -169,8 +32,14 @@ html[data-theme="dark"] .qnav-top-btn:hover {
 }
 
 @media (max-width: 1200px) {
+  .speed-pillars {
+    gap: 12px;
+  }
+  .speed-pillar {
+    padding: 16px 18px 14px;
+  }
   .speed-models-grid {
-    gap: 4px 20px;
+    gap: 4px 22px;
   }
   /* 窄视口下启用表格双向滚动容器，同时在容器内保持 thead sticky 生效 */
   .table-wrap {
@@ -192,14 +61,28 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   .charts-grid-a {
     grid-template-columns: minmax(0, 1fr);
   }
-  .speed-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .speed-pillars {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .speed-stats .speed-stat:nth-child(4) {
+  .speed-band-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .speed-pane-hist {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+  .speed-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .speed-stats .speed-stat {
+    border-left: 1px solid var(--border);
+    border-top: 1px solid var(--border);
+  }
+  .speed-stats .speed-stat:nth-child(odd) {
     border-left: none;
   }
-  .speed-stats .speed-stat:nth-child(n + 4) {
-    border-top: 1px solid var(--border);
+  .speed-stats .speed-stat:nth-child(-n + 2) {
+    border-top: none;
   }
   .filter-group-end {
     margin-left: 0;
@@ -224,11 +107,24 @@ html[data-theme="dark"] .qnav-top-btn:hover {
 }
 
 @media (max-width: 760px) {
+  .speed-hero-band {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .speed-hero-aside {
+    max-width: 100%;
+    width: 100%;
+    padding-left: 0;
+    padding-top: 10px;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
   .speed-models-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .drawer-stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .speed-models-grid:not(.is-single)::after {
+    display: none;
   }
 }
 
@@ -266,6 +162,10 @@ html[data-theme="dark"] .qnav-top-btn:hover {
     padding: 0;
     gap: 10px;
   }
+  #dataSummaryBadge {
+    white-space: normal;
+    border-radius: 10px;
+  }
   .filter-bar {
     padding: 10px;
   }
@@ -279,12 +179,59 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   .ws-grid[data-cols="3"] {
     grid-template-columns: minmax(0, 1fr);
   }
+  .speed-pillar {
+    padding: 14px 15px 13px;
+    gap: 13px;
+  }
+  .speed-subgrid.cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .speed-subgrid.cols-3 .speed-subcell:nth-child(3) {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    padding-top: 10px;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+  .speed-subgrid.cols-2 {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 11px;
+  }
+  .speed-subgrid.cols-2 .speed-subcell:nth-child(2) {
+    padding-left: 0;
+    padding-top: 10px;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+  .speed-workspace-head,
+  .speed-models-head,
+  .chart-header,
+  .table-toolbar {
+    padding: 11px 14px;
+  }
+  .speed-pane,
+  .speed-models-body,
+  .chart-card > .chart-body,
+  .chart-card > .ws-grid-wrap,
+  .chart-card > .heatmap-layout,
+  #convTablePanel,
+  #modelTablePanel,
+  #toolTablePanel {
+    padding: 13px 14px 15px;
+  }
+  .speed-info-popover {
+    width: min(350px, calc(100vw - 28px));
+  }
   .speed-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .speed-stats .speed-stat {
-    border-left: none !important;
+    border-left: 1px solid var(--border);
     border-top: 1px solid var(--border);
+  }
+  .speed-stats .speed-stat:nth-child(odd) {
+    border-left: none;
   }
   .speed-stats .speed-stat:nth-child(-n + 2) {
     border-top: none;
@@ -298,7 +245,7 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   .cost-cells {
     grid-template-columns: minmax(0, 1fr);
   }
-  .cost-cell::before {
+  .cost-cell:not(:first-child)::before {
     display: none;
   }
   .cost-cell {
@@ -309,7 +256,28 @@ html[data-theme="dark"] .qnav-top-btn:hover {
   }
   .cost-strip-head {
     padding: 10px 14px;
+    gap: 9px;
   }
+  .cost-strip-actions {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .cost-mix-item {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    gap: 4px;
+  }
+  .cost-mix-nums {
+    flex-direction: column;
+    align-items: start;
+    padding-left: 0;
+    gap: 2px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .cost-mix-nums strong { font-size: 14px; }
   .cost-cell {
     padding: 12px 14px;
   }

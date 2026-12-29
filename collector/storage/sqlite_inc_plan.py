@@ -7,6 +7,11 @@ from typing import Any
 from collector.core.records import ExtractedConversation
 from collector.storage.context_stats import _MAX_SQLITE_INT64, _safe_sqlite_int
 from collector.storage.conv_summary import ConvSummary
+from collector.storage.sqlite_schema import CONV_COL_IDX
+
+_COL_IDX = CONV_COL_IDX["idx"]
+_COL_WS = CONV_COL_IDX["workspace"]
+_COL_ROOT_IDX = CONV_COL_IDX["root_idx"]
 
 
 def _accumulate_conv_models_and_tools(
@@ -153,14 +158,14 @@ def _allocate_conv_ids(
     existing_convs: dict[str, tuple[Any, ...]],
     max_conv_idx: int,
 ) -> tuple[list[int], set[str]] | None:
-    next_c = max((int(r[0]) for r in existing_convs.values()), default=-1) + 1
+    next_c = max((int(r[_COL_IDX]) for r in existing_convs.values()), default=-1) + 1
     pos_to_db: list[int] = []
     active_ids: set[str] = set()
     for cv in conv_dicts:
         cid = str(cv.get("id") or "")
         active_ids.add(cid)
         prev = existing_convs.get(cid)
-        pos_to_db.append(int(prev[0]) if prev is not None else next_c)
+        pos_to_db.append(int(prev[_COL_IDX]) if prev is not None else next_c)
         if prev is None:
             next_c += 1
     # Guard sparse MAX(idx) against overflowing 24-bit packed keys in overview.py.
@@ -195,9 +200,9 @@ def plan_conv_mutations(
         new_row = build_incremental_conv_row(pos, conv_dicts, pos_to_db, tree, conv_ws, conv_ws_path, summaries_by_id)
         old_row = existing_convs.get(cid)
         if cid in dirty_extracted:
-            dirty_items.append((cid, int(new_row[0]), int(new_row[16]), str(new_row[5]), dirty_extracted[cid]))
+            dirty_items.append((cid, int(new_row[_COL_IDX]), int(new_row[_COL_ROOT_IDX]), str(new_row[_COL_WS]), dirty_extracted[cid]))
             if old_row is not None:
-                dirty_old_idxs.append(int(old_row[0]))
+                dirty_old_idxs.append(int(old_row[_COL_IDX]))
             conv_upserts.append(new_row)
             continue
         if old_row is None:
@@ -206,10 +211,10 @@ def plan_conv_mutations(
                 return None
             conv_upserts.append(new_row)
             continue
-        if old_row[5] != new_row[5] or int(old_row[16]) != int(new_row[16]):
-            ws_root_updates.append((int(new_row[16]), str(new_row[5]), int(new_row[0])))
+        if old_row[_COL_WS] != new_row[_COL_WS] or int(old_row[_COL_ROOT_IDX]) != int(new_row[_COL_ROOT_IDX]):
+            ws_root_updates.append((int(new_row[_COL_ROOT_IDX]), str(new_row[_COL_WS]), int(new_row[_COL_IDX])))
         if old_row != new_row:
             conv_upserts.append(new_row)
 
-    deleted_idxs = [int(r[0]) for cid, r in existing_convs.items() if cid not in active_ids]
+    deleted_idxs = [int(r[_COL_IDX]) for cid, r in existing_convs.items() if cid not in active_ids]
     return dirty_items, dirty_old_idxs, ws_root_updates, conv_upserts, deleted_idxs

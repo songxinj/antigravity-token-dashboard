@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
@@ -194,6 +195,47 @@ def _build_inc_meta_info(content_ver: str, root_path: Path, t0: float) -> tuple[
     return collect_ms, gen_at, info
 
 
+def _try_apply_sqlite_upsert(
+    *,
+    out_path: Path,
+    root_path: Path,
+    t0: float,
+    valid_upper: int,
+    cache_snap: CacheIndexSnapshot,
+    conv_fp_map: dict[str, Any],
+    conv_dicts: list[dict[str, Any]],
+    tree: dict[str, Any],
+    summaries: dict[str, ConvSummary],
+    dirty_ext: dict[str, Any],
+    content_ver: str,
+) -> str | None:
+    deleted_cnt = sum(1 for cid in cache_snap.rows if cid not in conv_fp_map)
+    exp_ver = str((cache_snap.last_stats or {}).get("data_version") or "") or None
+    if not can_incremental_update(
+        out_path / DB_FILENAME,
+        use_cache=True,
+        delta_count=len(dirty_ext) + deleted_cnt,
+        total_convs=len(conv_dicts),
+        expected_root=str(root_path),
+        expected_data_version=exp_ver,
+        expected_content_version=cache_snap.content_version,
+        expected_db_fp=cache_snap.db_fp,
+        actual_db_fp=_build_outputs_fingerprint(out_path),
+    ):
+        return None
+    _collect_ms, gen_at, meta_info = _build_inc_meta_info(content_ver, root_path, t0)
+    try:
+        applied = apply_sqlite_incremental(
+            out_path / DB_FILENAME, conv_dicts=conv_dicts, tree=tree,
+            summaries_by_id=summaries, dirty_extracted=dirty_ext,
+            valid_upper=valid_upper, meta_info=meta_info,
+        )
+    except (sqlite3.Error, OSError) as exc:
+        log_stderr(f"[警告] 增量更新 dashboard.sqlite 失败，降级全量重建 ({exc})")
+        return None
+    return gen_at if applied else None
+
+
 def try_incremental_pipeline(
     *, root_path: Path, out_path: Path, is_default_root: bool, verbose: bool,
     t0: float, valid_upper: int, cache_snap: CacheIndexSnapshot, db_candidates_map: dict[str, Any],
@@ -227,15 +269,12 @@ def try_incremental_pipeline(
     )
     if noop is not None:
         return noop
-    deleted_cnt = sum(1 for cid in cache_snap.rows if cid not in conv_fp_map)
-    if not can_incremental_update(out_path / DB_FILENAME, use_cache=True, delta_count=len(dirty_ext) + deleted_cnt, total_convs=len(conv_dicts)):
-        return None
-    _collect_ms, gen_at, meta_info = _build_inc_meta_info(content_ver, root_path, t0)
-    if not apply_sqlite_incremental(
-        out_path / DB_FILENAME, conv_dicts=conv_dicts, tree=tree,
-        summaries_by_id=summaries, dirty_extracted=dirty_ext,
-        valid_upper=valid_upper, meta_info=meta_info,
-    ):
+    gen_at = _try_apply_sqlite_upsert(
+        out_path=out_path, root_path=root_path, t0=t0, valid_upper=valid_upper,
+        cache_snap=cache_snap, conv_fp_map=conv_fp_map, conv_dicts=conv_dicts,
+        tree=tree, summaries=summaries, dirty_ext=dirty_ext, content_ver=content_ver,
+    )
+    if gen_at is None:
         return None
     return _finalize_incremental_stats_and_cache(
         root_path=root_path, out_path=out_path, is_default_root=is_default_root, verbose=verbose,

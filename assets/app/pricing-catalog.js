@@ -4,7 +4,7 @@
 
   var CATALOG = /*PRICING_CATALOG_JSON_START*/{
     "version": 1,
-    "referenceDate": "2026-11-27",
+    "referenceDate": "2026-12-26",
     "defaultUsdCnyRate": 6.7075,
     "openRouterModelsUrl": "https://openrouter.ai/api/v1/models",
     "fxSources": [
@@ -27,13 +27,10 @@
     "defaultSyncFamilies": [
       "Gemini 4 Neon",
       "Gemini 4 Hydrogen",
-      "Gemini 4 Hydrogen Tiered",
       "Gemini 4 Argon",
       "Gemini 4 Carbon",
-      "Orchestrator (Neon)",
-      "Orchestrator (Argon)",
+      "Gemini Helium",
       "Gemini 3.8 Flash",
-      "Gemini 3.8 Flash (Tiered)",
       "Gemini 3.7 Flash",
       "Gemini 3.1 Pro",
       "Gemini Flash Worker",
@@ -52,7 +49,8 @@
       { "all": ["claude", "sonnet"], "input": 3.00, "cache": 0.30, "output": 15.00, "isFallback": false },
       { "all": ["\\bneon\\b"], "input": 3.00, "cache": 0.15, "output": 15.00, "isFallback": false },
       { "all": ["hydrogen"], "input": 1.50, "cache": 0.075, "output": 7.50, "isFallback": false },
-      { "any": ["\\bargon\\b", "\\bcarbon\\b"], "input": 2.00, "cache": 0.10, "output": 10.00, "isFallback": false },
+      { "all": ["\\bhelium\\b"], "input": 1.50, "cache": 0.075, "output": 7.50, "isFallback": false },
+      { "any": ["\\bargon\\b", "\\bcarbon\\b"], "input": 4.00, "cache": 0.20, "output": 20.00, "isFallback": false },
       { "all": ["browser\\s*subagent"], "input": 0.75, "cache": 0.075, "output": 3.75, "isFallback": false },
       { "all": ["context\\s*compaction"], "input": 0.75, "cache": 0.075, "output": 3.75, "isFallback": true },
       { "all": ["gemini", "\\bflash\\b"], "input": 0.75, "cache": 0.075, "output": 3.75, "isFallback": false },
@@ -61,10 +59,11 @@
     ],
     "fallbackPrice": { "input": 1.00, "cache": 0.10, "output": 6.00, "isFallback": true },
     "openRouterRules": [
-      { "all": ["\\bneon\\b"], "candidates": ["google/gemini-4-neon"] },
+      { "all": ["\\bneon\\b"], "candidates": ["google/gemini-4-neon", "~google/gemini-neon-latest"] },
       { "all": ["hydrogen"], "candidates": ["google/gemini-4-hydrogen"] },
+      { "all": ["\\bhelium\\b"], "candidates": ["google/gemini-helium", "google/gemini-4-helium", "~google/gemini-helium-latest"] },
       { "all": ["\\bargon\\b"], "candidates": ["google/gemini-4-argon"] },
-      { "all": ["\\bcarbon\\b"], "candidates": ["google/gemini-4-carbon"] },
+      { "all": ["\\bcarbon\\b"], "candidates": ["google/gemini-4-carbon", "~google/gemini-carbon-latest"] },
       { "all": ["gemini", "3\\.8", "\\bflash\\b"], "candidates": ["google/gemini-3.8-flash"] },
       { "all": ["gemini", "3\\.7", "\\bflash\\b"], "candidates": ["google/gemini-3.7-flash"] },
       {

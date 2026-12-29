@@ -12,7 +12,18 @@ from typing import Any
 from server_core.runtime import CollectRuntime
 
 MAX_CONCURRENT_CONNECTIONS = 64
-CONNECTION_ACQUIRE_TIMEOUT_SEC = 2.0
+_OVERLOAD_BODY = b'{"ok":false,"error":"\xe6\x9c\x8d\xe5\x8a\xa1\xe7\xb9\x81\xe5\xbf\x99\xef\xbc\x8c\xe8\xaf\xb7\xe7\xa8\x8d\xe5\x90\x8e\xe9\x87\x8d\xe8\xaf\x95"}'
+_OVERLOAD_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Content-Type: application/json; charset=utf-8\r\n"
+    + f"Content-Length: {len(_OVERLOAD_BODY)}\r\n".encode("ascii")
+    + b"Retry-After: 1\r\n"
+    b"Cache-Control: no-store\r\n"
+    b"Connection: close\r\n"
+    b"\r\n"
+    + _OVERLOAD_BODY
+)
+_OVERLOAD_SEND_TIMEOUT_SEC = 0.05
 
 
 class DashboardHTTPServer(ThreadingHTTPServer):
@@ -37,6 +48,7 @@ class DashboardHTTPServer(ThreadingHTTPServer):
         ).resolve()
         self.runtime = runtime
         self.last_sync_elapsed_ms: int | None = None
+        self.startup_syncing: bool = False
         self._conn_semaphore = threading.BoundedSemaphore(max(1, int(max_connections)))
         super().__init__(server_address, RequestHandlerClass)
 
@@ -48,9 +60,17 @@ class DashboardHTTPServer(ThreadingHTTPServer):
                 pass
         super().server_bind()
 
+    def _reject_overloaded(self, request: Any) -> None:
+        try:
+            request.settimeout(_OVERLOAD_SEND_TIMEOUT_SEC)
+            request.sendall(_OVERLOAD_RESPONSE)
+        except OSError:
+            pass
+        self.shutdown_request(request)
+
     def process_request(self, request: Any, client_address: Any) -> None:
-        if not self._conn_semaphore.acquire(timeout=CONNECTION_ACQUIRE_TIMEOUT_SEC):
-            self.shutdown_request(request)
+        if not self._conn_semaphore.acquire(blocking=False):
+            self._reject_overloaded(request)
             return
         try:
             super().process_request(request, client_address)

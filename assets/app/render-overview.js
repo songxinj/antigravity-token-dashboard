@@ -3,6 +3,67 @@
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
 
+  var wsEmptyBound = false;
+
+  function getElById(id) {
+    return (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+      ? document.getElementById(id)
+      : null;
+  }
+
+  function bindWorkspaceEmptyInteractions() {
+    if (wsEmptyBound) return;
+    wsEmptyBound = true;
+    var allBtn = getElById('workspaceEmptyAllTimeBtn');
+    var scopeBtn = getElById('workspaceEmptyResetScopeBtn');
+    if (allBtn) {
+      allBtn.addEventListener('click', function () {
+        if (typeof App.applyDatePreset === 'function') App.applyDatePreset('all');
+      });
+    }
+    if (scopeBtn) {
+      scopeBtn.addEventListener('click', function () {
+        if (typeof App.resetScopeFilters === 'function') App.resetScopeFilters();
+      });
+    }
+  }
+
+  function syncWorkspaceEmptyState(state, isEmpty) {
+    bindWorkspaceEmptyInteractions();
+    var section = getElById('workspaceSection');
+    var emptyEl = getElById('workspaceEmpty');
+    if (section && section.classList) section.classList.toggle('is-empty', isEmpty);
+    if (App.dom.chartWorkspaces) App.dom.chartWorkspaces.hidden = isEmpty;
+    if (!emptyEl) return false;
+    emptyEl.hidden = !isEmpty;
+    if (!isEmpty) return true;
+
+    var titleEl = getElById('workspaceEmptyTitle');
+    var descEl = getElById('workspaceEmptyDesc');
+    var dimsEl = getElById('workspaceEmptyDims');
+    var actionsEl = getElById('workspaceEmptyActions');
+    var allBtn = getElById('workspaceEmptyAllTimeBtn');
+    var scopeBtn = getElById('workspaceEmptyResetScopeBtn');
+
+    var noWsChecked = state.workspaces && state.workspaces.length > 0 && state.selectedWorkspaces && state.selectedWorkspaces.size === 0;
+    if (titleEl) titleEl.textContent = noWsChecked ? '未勾选任何工作区' : '当前筛选范围内暂无工作区数据';
+    if (descEl) {
+      descEl.textContent = noWsChecked
+        ? '顶部筛选器已取消勾选全部工作区，点击下方按钮可立即恢复全部工作区。'
+        : '所选时间、模型或工作区下暂无会话记录，调整筛选范围或产生新会话后将自动按 Token 排序。';
+    }
+    var showAll = !noWsChecked && (typeof App.hasNarrowDateFilter === 'function'
+      ? App.hasNarrowDateFilter()
+      : Boolean(state && state.preset && state.preset !== 'all'));
+    var showScope = noWsChecked || (typeof App.hasNarrowScopeFilter === 'function' && App.hasNarrowScopeFilter());
+    var hasActions = showAll || showScope;
+    if (allBtn) allBtn.hidden = !showAll;
+    if (scopeBtn) scopeBtn.hidden = !showScope;
+    if (actionsEl) actionsEl.hidden = !hasActions;
+    if (dimsEl) dimsEl.hidden = hasActions;
+    return true;
+  }
+
   function syncWorkspaceCardHead(dom, state, allItems, canExpand, expanded, allWsSelected, hasWsFilter) {
     if (dom.wsToggleAllBtn) {
       dom.wsToggleAllBtn.hidden = !canExpand;
@@ -66,9 +127,14 @@
 
     syncWorkspaceCardHead(dom, state, allItems, canExpand, expanded, allWsSelected, hasWsFilter);
     if (!visibleItems.length) {
-      dom.chartWorkspaces.innerHTML = '<div class="ws-empty">暂无工作区数据</div>';
+      if (syncWorkspaceEmptyState(state, true)) {
+        dom.chartWorkspaces.innerHTML = '';
+      } else {
+        dom.chartWorkspaces.innerHTML = '<div class="ws-empty">暂无工作区数据</div>';
+      }
       return;
     }
+    syncWorkspaceEmptyState(state, false);
 
     var maxVal = visibleItems[0].value || 1;
     var cols = visibleItems.length === 1 ? 1 : visibleItems.length === 2 ? 2 : 3;
@@ -109,18 +175,60 @@
         format: C.fmt, unit: 'Token', height: App.TREND_CHART_HEIGHT,
         hideLegend: true, ensureLastTick: isElapsedToday, width: chartW
       });
-      return;
+    } else {
+      C.stackedBar(dom.chartTrend, {
+        labels: trend.labels, tooltipLabels: trend.tooltipLabels || undefined,
+        series: trend.labels.length ? [
+          { name: '输入', color: sem.input, values: trend.input },
+          { name: '缓存读取', color: sem.cache, values: trend.cache },
+          { name: '输出', color: sem.output, values: trend.output }
+        ] : [],
+        format: C.fmt, unit: 'Token', height: App.TREND_CHART_HEIGHT,
+        hideLegend: true, showSparseLabels: true, showZeroTicks: true, ensureLastTick: isElapsedToday, width: chartW
+      });
     }
-    C.stackedBar(dom.chartTrend, {
-      labels: trend.labels, tooltipLabels: trend.tooltipLabels || undefined,
-      series: trend.labels.length ? [
-        { name: '输入', color: sem.input, values: trend.input },
-        { name: '缓存读取', color: sem.cache, values: trend.cache },
-        { name: '输出', color: sem.output, values: trend.output }
-      ] : [],
-      format: C.fmt, unit: 'Token', height: App.TREND_CHART_HEIGHT,
-      hideLegend: true, showSparseLabels: true, showZeroTicks: true, ensureLastTick: isElapsedToday, width: chartW
-    });
+    syncTrendEmptyState(agg, trend);
+  }
+
+  function syncTrendEmptyState(agg, trend) {
+    var dom = App.dom;
+    var emptyEl = getElById('trendEmpty');
+    var cardEl = getElById('trendCard');
+    var isEmpty = !trend || !trend.labels.length || !(Number(agg && agg.totalTokens) > 0);
+    if (cardEl && cardEl.classList) cardEl.classList.toggle('is-empty', isEmpty);
+    if (dom.trendModeGroup) dom.trendModeGroup.hidden = isEmpty;
+    if (dom.chartTrend && emptyEl) dom.chartTrend.hidden = isEmpty;
+    if (!emptyEl) return;
+    emptyEl.hidden = !isEmpty;
+    if (!isEmpty || typeof App.syncEmptyActionButtons !== 'function') return;
+    var showAll = typeof App.hasNarrowDateFilter === 'function' ? App.hasNarrowDateFilter() : false;
+    var showScope = typeof App.hasNarrowScopeFilter === 'function' ? App.hasNarrowScopeFilter() : false;
+    App.syncEmptyActionButtons(emptyEl, { 'all-time': showAll, 'reset-scope': showScope });
+  }
+
+  function syncModelsEmptyState(agg, donutItems) {
+    var dom = App.dom;
+    var state = App.state;
+    var emptyEl = getElById('modelsEmpty');
+    var cardEl = getElById('donutCard');
+    var isEmpty = !donutItems || !donutItems.length || !(Number(agg && agg.totalTokens) > 0);
+    if (cardEl && cardEl.classList) cardEl.classList.toggle('is-empty', isEmpty);
+    if (dom.chartModels && emptyEl) dom.chartModels.hidden = isEmpty;
+    if (!emptyEl) return;
+    emptyEl.hidden = !isEmpty;
+    if (!isEmpty) return;
+    var noModelChecked = Boolean(state.sortedModels && state.sortedModels.length > 0 && state.selectedModels && state.selectedModels.size === 0);
+    var titleEl = getElById('modelsEmptyTitle');
+    var descEl = getElById('modelsEmptyDesc');
+    if (titleEl) titleEl.textContent = noModelChecked ? '未勾选任何模型' : '暂无模型用量分布';
+    if (descEl) {
+      descEl.textContent = noModelChecked
+        ? '顶部筛选器已取消勾选全部模型，点击下方按钮可立即恢复全部模型统计。'
+        : '当前筛选范围内暂无模型调用，产生记录后将按模型拆分占比与费用。';
+    }
+    if (typeof App.syncEmptyActionButtons === 'function') {
+      App.syncEmptyActionButtons(emptyEl, { 'reset-scope': noModelChecked });
+    }
   }
 
   function renderDonutChart(agg, width) {
@@ -146,6 +254,7 @@
       }
       return {
         key: it.key, name: it.name, sub: it.sub || '',
+        clickable: !it.isOther && typeof it.key === 'number',
         extraRows: [{ label: '预估费用', value: fmtMoney(sliceCostUsd, cur) }],
         value: it.value, color: it.isOther ? sem.other : (state.modelColorMap[it.key] || palette[idx % palette.length])
       };
@@ -166,14 +275,17 @@
       },
       width: chartW
     });
+    syncModelsEmptyState(agg, donutItems);
   }
 
-  function renderCharts(agg, widths) {
+  function renderCharts(agg, widths, opts) {
     if (!window.Charts) return;
-    var w = widths || App.measureDashboardChartWidths();
+    var isOptsArg = Boolean(widths && typeof widths === 'object' && ('resizeOnly' in widths) && !('chartTrend' in widths));
+    var w = (!isOptsArg && widths) ? widths : App.measureDashboardChartWidths();
+    var resizeOnly = Boolean((opts && opts.resizeOnly) || (widths && widths.resizeOnly));
     renderTrendChart(agg, w.chartTrend);
     renderDonutChart(agg, w.chartModels);
-    renderWorkspaceCard(agg);
+    if (!resizeOnly) renderWorkspaceCard(agg);
     App.renderHeatmapCard(agg, w.chartHeatmap);
   }
 

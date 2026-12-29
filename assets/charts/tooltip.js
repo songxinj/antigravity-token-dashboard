@@ -13,6 +13,7 @@
   var tipW = 0;
   var tipH = 0;
   var tipVisible = false;
+  var tipPaintedVisible = false;
   var tipSizeDirty = true;
   var tipRafId = 0;
   var pendingTipX = 0;
@@ -77,7 +78,6 @@
     st.left = '0px';
     st.top = '0px';
     st.transform = 'translate3d(-9999px, -9999px, 0)';
-    st.willChange = 'transform, opacity';
     st.zIndex = '99999';
     st.pointerEvents = 'none';
     st.opacity = '0';
@@ -102,6 +102,7 @@
       styleTooltipBase(tooltipEl.style);
       document.body.appendChild(tooltipEl);
       tipVisible = false;
+      tipPaintedVisible = false;
       lastTipX = NaN;
       lastTipY = NaN;
     }
@@ -117,14 +118,16 @@
   }
 
   function hideTooltip() {
-    var wasVisible = tipVisible;
+    var wasVisible = tipVisible || tipPaintedVisible;
     tipVisible = false;
+    tipPaintedVisible = false;
     lastTipX = NaN;
     lastTipY = NaN;
     cancelTooltipRaf();
     if (!tooltipEl || !wasVisible) return;
     tooltipEl.style.opacity = '0';
     tooltipEl.style.visibility = 'hidden';
+    tooltipEl.style.willChange = 'auto';
   }
 
   function applyTooltipTheme(tip, tokens) {
@@ -172,11 +175,17 @@
       lastTipY = pos.y;
       tooltipEl.style.transform = 'translate3d(' + pos.x + 'px,' + pos.y + 'px,0)';
     }
+    if (!tipPaintedVisible) {
+      tipPaintedVisible = true;
+      tooltipEl.style.willChange = 'transform, opacity';
+      tooltipEl.style.visibility = 'visible';
+      tooltipEl.style.opacity = '1';
+    }
   }
 
   function positionTooltip(clientX, clientY) {
     if (!tooltipEl || !tipVisible) return;
-    if (!tipSizeDirty && !isNaN(lastTipX) && clientX === pendingTipX && clientY === pendingTipY) return;
+    if (!tipSizeDirty && tipPaintedVisible && !isNaN(lastTipX) && clientX === pendingTipX && clientY === pendingTipY) return;
     pendingTipX = clientX;
     pendingTipY = clientY;
     if (tipRafId) return;
@@ -190,7 +199,6 @@
   function showTooltip(evt, tokens, buildFn) {
     var tip = ensureTooltip();
     if (!tip) return;
-    var wasVisible = tipVisible;
     applyTooltipTheme(tip, tokens);
     tip.textContent = '';
     buildFn(tip);
@@ -199,10 +207,6 @@
     var cx = evt && typeof evt.clientX === 'number' ? evt.clientX : pendingTipX;
     var cy = evt && typeof evt.clientY === 'number' ? evt.clientY : pendingTipY;
     positionTooltip(cx, cy);
-    if (!wasVisible) {
-      tip.style.visibility = 'visible';
-      tip.style.opacity = '1';
-    }
   }
 
   function clearAndPrepare(el) {

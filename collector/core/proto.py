@@ -69,20 +69,35 @@ def read_varint(buf: bytes | bytearray | memoryview, pos: int) -> tuple[int, int
 
 def _store_bytes_field(
     out: dict[int, int | bytes],
+    merged_chunks: dict[int, list[bytes]],
     fn: int,
     chunk: bytes,
     merge_fields: frozenset[int] | None,
 ) -> None:
-    """Store or merge an embedded submessage chunk (`wt=2`) following Protobuf merge semantics."""
+    """Store or accumulate an embedded submessage chunk (`wt=2`) in O(N) total time."""
     if merge_fields is not None and fn in merge_fields:
+        chunks = merged_chunks.get(fn)
+        if chunks is not None:
+            chunks.append(chunk)
+            return
         prev = out.get(fn)
-        out[fn] = (prev + chunk) if isinstance(prev, bytes) else chunk
-    else:
-        out[fn] = chunk
+        if isinstance(prev, bytes):
+            merged_chunks[fn] = [prev, chunk]
+            return
+    out[fn] = chunk
+
+
+def _finalize_merged_chunks(
+    out: dict[int, int | bytes],
+    merged_chunks: dict[int, list[bytes]],
+) -> dict[int, int | bytes]:
+    for fn, chunks in merged_chunks.items():
+        out[fn] = b"".join(chunks)
+    return out
 
 
 def _as_raw_bytes(buf: bytes | bytearray | memoryview) -> bytes | bytearray:
-    """Normalize memoryview to bytes once so inner hot loops slice directly without copying via memoryview."""
+    """Normalize memoryview to bytes once so inner hot loops slice directly without copying."""
     return buf.tobytes() if isinstance(buf, memoryview) else buf
 
 
@@ -103,43 +118,44 @@ def _unpack_packed_varints(sub: bytes | bytearray | memoryview, target: list[int
         sub_pos = next_pos
 
 
-def parse_fields(
+def _parse_wire_core(
     buf: bytes | bytearray | memoryview | None,
     *,
-    wanted: frozenset[int] | None = None,
-    merge_fields: frozenset[int] | None = None,
-) -> dict[int, int | bytes]:
-    """Parse protobuf wire fields into {field_num: value} with strict truncation checks."""
+    wanted: frozenset[int] | None,
+    repeated_field: int | None,
+    merge_fields: frozenset[int] | None,
+) -> tuple[dict[int, int | bytes], list[int]]:
+    """Shared single-pass protobuf wire scanner used by both public field parsers."""
     if not isinstance(buf, (bytes, bytearray, memoryview)) or not buf:
-        return {}
-    # Hot path: inline 1-byte tag/length checks on raw bytes to minimize call & slice overhead.
+        return {}, []
     raw = _as_raw_bytes(buf)
     pos, n = 0, len(raw)
     out: dict[int, int | bytes] = {}
+    merged_chunks: dict[int, list[bytes]] = {}
+    repeated_vals: list[int] = []
     while pos < n:
         b = raw[pos]
-        if b < 0x80:
-            tag, pos = b, pos + 1
-        else:
-            tag, pos, ok = _read_varint_strict(raw, pos)
-            if not ok:
-                break
+        tag, pos, ok = (b, pos + 1, True) if b < 0x80 else _read_varint_strict(raw, pos)
         fn, wt = tag >> 3, tag & 7
-        if tag == 0 or fn == 0:
+        if not ok or tag == 0 or fn == 0:
             break
         if wt == 0:
             v, pos, ok = (raw[pos], pos + 1, True) if (pos < n and raw[pos] < 0x80) else _read_varint_strict(raw, pos)
             if not ok:
                 break
+            if repeated_field is not None and fn == repeated_field:
+                repeated_vals.append(v)
             if wanted is None or fn in wanted:
                 out[fn] = v
         elif wt == 2:
             ln, pos, ok = (raw[pos], pos + 1, True) if (pos < n and raw[pos] < 0x80) else _read_varint_strict(raw, pos)
             if not ok or ln < 0 or pos + ln > n:
                 break
+            if repeated_field is not None and fn == repeated_field and ln > 0:
+                _unpack_packed_varints(raw[pos : pos + ln], repeated_vals)
             if wanted is None or fn in wanted:
                 chunk = raw[pos : pos + ln]
-                _store_bytes_field(out, fn, chunk if isinstance(chunk, bytes) else bytes(chunk), merge_fields)
+                _store_bytes_field(out, merged_chunks, fn, chunk if isinstance(chunk, bytes) else bytes(chunk), merge_fields)
             pos += ln
         elif wt in (1, 5):
             step = 8 if wt == 1 else 4
@@ -148,6 +164,17 @@ def parse_fields(
             pos += step
         else:
             break
+    return _finalize_merged_chunks(out, merged_chunks), repeated_vals
+
+
+def parse_fields(
+    buf: bytes | bytearray | memoryview | None,
+    *,
+    wanted: frozenset[int] | None = None,
+    merge_fields: frozenset[int] | None = None,
+) -> dict[int, int | bytes]:
+    """Parse protobuf wire fields into {field_num: value} with strict truncation checks."""
+    out, _ = _parse_wire_core(buf, wanted=wanted, repeated_field=None, merge_fields=merge_fields)
     return out
 
 
@@ -159,43 +186,7 @@ def parse_fields_and_repeated_varints(
     merge_fields: frozenset[int] | None = None,
 ) -> tuple[dict[int, int | bytes], list[int]]:
     """Single-pass protobuf parser returning (wanted fields, repeated/packed varints)."""
-    if not isinstance(buf, (bytes, bytearray, memoryview)) or not buf:
-        return {}, []
-    raw = _as_raw_bytes(buf)
-    pos, n = 0, len(raw)
-    out: dict[int, int | bytes] = {}
-    repeated_vals: list[int] = []
-    while pos < n:
-        tag, pos, ok = (raw[pos], pos + 1, True) if raw[pos] < 0x80 else _read_varint_strict(raw, pos)
-        fn, wt = tag >> 3, tag & 7
-        if not ok or tag == 0 or fn == 0:
-            break
-        if wt == 0:
-            v, pos, ok = (raw[pos], pos + 1, True) if (pos < n and raw[pos] < 0x80) else _read_varint_strict(raw, pos)
-            if not ok:
-                break
-            if fn == repeated_field:
-                repeated_vals.append(v)
-            if wanted is None or fn in wanted:
-                out[fn] = v
-        elif wt == 2:
-            ln, pos, ok = (raw[pos], pos + 1, True) if (pos < n and raw[pos] < 0x80) else _read_varint_strict(raw, pos)
-            if not ok or ln < 0 or pos + ln > n:
-                break
-            if fn == repeated_field and ln > 0:
-                _unpack_packed_varints(raw[pos : pos + ln], repeated_vals)
-            if wanted is None or fn in wanted:
-                chunk = raw[pos : pos + ln]
-                _store_bytes_field(out, fn, chunk if isinstance(chunk, bytes) else bytes(chunk), merge_fields)
-            pos += ln
-        elif wt in (1, 5):
-            step = 8 if wt == 1 else 4
-            if pos + step > n:
-                break
-            pos += step
-        else:
-            break
-    return out, repeated_vals
+    return _parse_wire_core(buf, wanted=wanted, repeated_field=repeated_field, merge_fields=merge_fields)
 
 
 def extract_step_indices(buf: bytes | bytearray | memoryview | None) -> list[int]:

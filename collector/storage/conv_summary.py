@@ -17,9 +17,9 @@ from collector.core.records import ExtractedConversation, RawRecord, RawToolCall
 from collector.ingest.cache_codec import _truncate_first_user_for_cache
 from collector.storage.context_stats import (
     _MAX_SQLITE_INT64,
-    _resolve_conv_ctx_metrics,
     _safe_sqlite_int,
     _sanitize_duration,
+    finalize_single_conv_ctx_metrics,
 )
 
 
@@ -57,8 +57,8 @@ class ConvSummary(NamedTuple):
 def _filter_and_sort_records(
     raw_records: list[RawRecord],
     valid_upper: int,
-) -> list[tuple[int, str, int, int, int, float, int]]:
-    out: list[tuple[int, int, str, int, int, int, float, int]] = []
+) -> list[tuple[int, str, int, int, int, float, int, float]]:
+    out: list[tuple[int, int, str, int, int, int, float, int, float]] = []
     min_ts = MIN_VALID_EPOCH_SEC
     max_i64 = _MAX_SQLITE_INT64
     isfinite = math.isfinite
@@ -75,12 +75,16 @@ def _filter_and_sort_records(
         cch = rec.cache_read if (type(rec.cache_read) is int and 0 <= rec.cache_read <= max_i64) else _safe_sqlite_int(rec.cache_read)
         out_tok = rec.out if (type(rec.out) is int and 0 <= rec.out <= max_i64) else _safe_sqlite_int(rec.out)
         dv = rec.dur_s
-        dur = (float(dv) if dv > 0 else 0.0) if type(dv) is int else (dv if (type(dv) is float and isfinite(dv) and dv > 0.0) else _sanitize_duration(dv))
+        dur = (
+            (float(dv) if 0 < dv <= max_i64 else _sanitize_duration(dv))
+            if type(dv) is int
+            else (dv if (type(dv) is float and isfinite(dv) and dv > 0.0) else _sanitize_duration(dv))
+        )
         kind = rec.kind if rec.kind in (KIND_COMPACTION, KIND_BROWSER_SUBAGENT) else KIND_REGULAR
-        out.append((ts, idx, rec.model, inp, cch, out_tok, dur, kind))
+        out.append((ts, idx, rec.model, inp, cch, out_tok, dur, kind, _sanitize_duration(rec.ttft_s)))
     # Preserve exact (ts, seq_in_conv) causal order for D1/D2/D7 compaction context state.
     out.sort(key=lambda item: (item[0], item[1]))
-    return [(t, m, i, c, o, d, k) for (t, _, m, i, c, o, d, k) in out]
+    return [(t, m, i, c, o, d, k, ft) for (t, _, m, i, c, o, d, k, ft) in out]
 
 
 def _filter_and_sort_tools(
@@ -127,17 +131,48 @@ def _filter_and_sort_tools(
     return sorted_tools, tool_totals, tuple(extra_models)
 
 
+def _update_single_ctx_counter(
+    state: list[int],
+    model_peaks: dict[int, int],
+    *,
+    seq: int,
+    ts: int,
+    m_i: int,
+    p_ctx: int,
+    tot: int,
+    kind: int,
+) -> None:
+    # state = [l_reg_ts, l_reg_seq, l_reg_ctx, l_reg_model, reg_peak, l_comp_ts, l_comp_seq, comp_peak, cc_cnt, comp_tok]
+    if kind == KIND_COMPACTION:
+        state[8] += 1
+        state[9] += tot
+        state[7] = max(state[7], p_ctx)
+        if ts > state[5] or (ts == state[5] and seq > state[6]):
+            state[5], state[6] = ts, seq
+        pk_key = state[3] if state[3] >= 0 else -1
+        if p_ctx > model_peaks.get(pk_key, 0):
+            model_peaks[pk_key] = p_ctx
+        return
+    if kind == KIND_BROWSER_SUBAGENT:
+        return
+    state[4] = max(state[4], p_ctx)
+    if p_ctx > model_peaks.get(m_i, 0):
+        model_peaks[m_i] = p_ctx
+    if ts > state[0] or (ts == state[0] and seq > state[1]):
+        state[0], state[1], state[2], state[3] = ts, seq, p_ctx, m_i
+
+
 def _accumulate_context_counters(
-    sorted_recs: list[tuple[int, str, int, int, int, float, int]],
+    sorted_recs: list[tuple[int, str, int, int, int, float, int, float]],
 ) -> tuple[dict[str, list[int]], list[str], dict[int, int], tuple[int, int, int, int, int, int, int, int, int, int, int, int, float]]:
     model_totals: dict[str, list[int]] = {}
     local_models: list[str] = []
     local_m_idx: dict[str, int] = {}
     model_peaks: dict[int, int] = {}
-    l_reg_ts = l_reg_seq = l_reg_model = l_comp_ts = l_comp_seq = -1
-    l_reg_ctx = reg_peak = comp_peak = cc_cnt = comp_tok = spd_cnt = v_out = 0
+    ctx_s = [-1, -1, 0, -1, 0, -1, -1, 0, 0, 0]
+    spd_cnt = v_out = 0
     v_dur = 0.0
-    for seq, (ts, model, inp, cch, out_tok, dur, kind) in enumerate(sorted_recs):
+    for seq, (ts, model, inp, cch, out_tok, dur, kind, _ttft) in enumerate(sorted_recs):
         mt = model_totals.get(model)
         if mt is None:
             model_totals[model] = [inp, cch, out_tok, 1]
@@ -155,46 +190,36 @@ def _accumulate_context_counters(
             spd_cnt += 1
             v_out += out_tok
             v_dur += dur
-        p_ctx = inp + cch
-        if kind == KIND_COMPACTION:
-            cc_cnt += 1
-            comp_tok += inp + cch + out_tok
-            comp_peak = max(comp_peak, p_ctx)
-            if ts > l_comp_ts or (ts == l_comp_ts and seq > l_comp_seq):
-                l_comp_ts, l_comp_seq = ts, seq
-            pk_key = l_reg_model if l_reg_model >= 0 else -1
-            if p_ctx > model_peaks.get(pk_key, 0):
-                model_peaks[pk_key] = p_ctx
-        elif kind != KIND_BROWSER_SUBAGENT:
-            reg_peak = max(reg_peak, p_ctx)
-            if p_ctx > model_peaks.get(m_i, 0):
-                model_peaks[m_i] = p_ctx
-            if ts > l_reg_ts or (ts == l_reg_ts and seq > l_reg_seq):
-                l_reg_ts, l_reg_seq, l_reg_ctx, l_reg_model = ts, seq, p_ctx, m_i
-    raw = (l_reg_ts, l_reg_seq, l_reg_ctx, l_reg_model, reg_peak, l_comp_ts, l_comp_seq, comp_peak, cc_cnt, comp_tok, spd_cnt, v_out, v_dur)
+        _update_single_ctx_counter(
+            ctx_s, model_peaks, seq=seq, ts=ts, m_i=m_i, p_ctx=inp + cch, tot=inp + cch + out_tok, kind=kind
+        )
+    raw = (ctx_s[0], ctx_s[1], ctx_s[2], ctx_s[3], ctx_s[4], ctx_s[5], ctx_s[6], ctx_s[7], ctx_s[8], ctx_s[9], spd_cnt, v_out, v_dur)
     return model_totals, local_models, model_peaks, raw
 
 
 def _compute_record_context_metrics(
-    sorted_recs: list[tuple[int, str, int, int, int, float, int]],
+    sorted_recs: list[tuple[int, str, int, int, int, float, int, float]],
     ctx_limit: int,
     raw_compactions: int,
     model_ctx_limits: dict[str, int] | None,
 ) -> tuple[dict[str, list[int]], int, int, float, tuple[int, int, int, int, int, int, int, int, float]]:
     model_totals, local_models, model_peaks, raw = _accumulate_context_counters(sorted_recs)
     l_reg_ts, l_reg_seq, l_reg_ctx, l_reg_model, reg_peak, l_comp_ts, l_comp_seq, comp_peak, cc_cnt, comp_tok, spd_cnt, v_out, v_dur = raw
-    h_reg = 1 if l_reg_seq >= 0 else 0
-    j_comp = 1 if (
-        l_comp_seq >= 0
-        and (h_reg == 0 or l_comp_ts > l_reg_ts or (l_comp_ts == l_reg_ts and l_comp_seq > l_reg_seq))
-    ) else 0
-    cur_ctx = min(l_reg_ctx, _MAX_SQLITE_INT64) if (j_comp == 0 and h_reg == 1) else 0
-    all_peak = min(max(reg_peak, comp_peak), _MAX_SQLITE_INT64)
-    peak_ctx = min(reg_peak, _MAX_SQLITE_INT64) if reg_peak > 0 else all_peak
-    eff_comp = max(_safe_sqlite_int(raw_compactions), cc_cnt)
-    eff_lim, best_pct = _resolve_conv_ctx_metrics(
-        {"ctx_limit": ctx_limit, "model_ctx_limits": model_ctx_limits},
-        local_models, l_reg_model, model_peaks, all_peak,
+    h_reg, j_comp, cur_ctx, peak_ctx, all_peak, eff_comp, eff_lim, best_pct = finalize_single_conv_ctx_metrics(
+        ctx_limit=ctx_limit,
+        raw_compactions=raw_compactions,
+        model_ctx_limits=model_ctx_limits,
+        models=local_models,
+        latest_reg_ts=l_reg_ts,
+        latest_reg_seq=l_reg_seq,
+        latest_reg_ctx=l_reg_ctx,
+        latest_reg_model=l_reg_model,
+        reg_peak_ctx=reg_peak,
+        latest_comp_ts=l_comp_ts,
+        latest_comp_seq=l_comp_seq,
+        comp_peak_ctx=comp_peak,
+        cc_rec_count=cc_cnt,
+        model_peaks=model_peaks,
     )
     ctx_tuple = (h_reg, j_comp, cur_ctx, peak_ctx, all_peak, eff_comp, min(comp_tok, _MAX_SQLITE_INT64), eff_lim, best_pct)
     return model_totals, spd_cnt, v_out, v_dur, ctx_tuple
@@ -205,7 +230,7 @@ def _hash_conv_content(
     m_limits: dict[str, int] | None,
     trunc_first: str | None,
     eff_len: int,
-    sorted_recs: list[tuple[int, str, int, int, int, float, int]],
+    sorted_recs: list[tuple[int, str, int, int, int, float, int, float]],
     sorted_tools: list[tuple[int, str, str, float, int, int, int, int]],
 ) -> str:
     blob = json.dumps(

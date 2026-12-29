@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import inspect
 import os
 import sqlite3
 from collections.abc import Callable
@@ -13,7 +15,11 @@ from collector.core.constants import (
     KIND_BROWSER_SUBAGENT, KIND_COMPACTION, KIND_REGULAR, MAX_PROTO_BLOB_BYTES, MAX_TOOL_META_BYTES,
 )
 from collector.core.records import ExtractedConversation, NativeDbExtraction, RawRecord, RawToolCall, is_valid_record_ts
-from collector.core.sqlite_io import connect_sqlite_ro_with_retry, run_sqlite_ro_with_retry
+from collector.core.sqlite_io import (
+    connect_sqlite_ro_with_retry,
+    run_sqlite_ro_with_retry,
+    sqlite_ro_snapshot,
+)
 from collector.ingest.compactions import _merge_db_and_transcript_compactions
 from collector.ingest.native_decode import (
     NativeDbTables, _decode_single_gen_blob, _pick_nearest_step_ts_by_idx, _update_model_ctx_limit,
@@ -32,11 +38,35 @@ def _blob_hash(blob: Any) -> str:
     return hashlib.blake2b(bytes(blob), digest_size=8).hexdigest()
 
 
+def _inspect_accepts_kwarg(fn: Callable[..., Any], kwarg: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.kind == inspect.Parameter.VAR_KEYWORD or param.name == kwarg
+        for param in sig.parameters.values()
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _fn_accepts_kwarg_cached(fn: Callable[..., Any], kwarg: str) -> bool:
+    return _inspect_accepts_kwarg(fn, kwarg)
+
+
+def _fn_accepts_kwarg(fn: Callable[..., Any], kwarg: str) -> bool:
+    try:
+        return _fn_accepts_kwarg_cached(fn, kwarg)
+    except TypeError:
+        return _inspect_accepts_kwarg(fn, kwarg)
+
+
 def build_db_inc_checkpoint(
     db_path: Path, meta_stats: dict[str, Any], *, used_meta_ts: bool, all_gen_direct_ts: bool,
     has_any_reported: bool, latest_ctx_limit: int, model_ctx_limits: dict[str, int],
     tables: NativeDbTables, db_comp_by_step: dict[int, RawRecord],
     raw_records: list[RawRecord], raw_tools: list[RawToolCall], tr_inc: dict[str, Any] | None,
+    max_gen_ref_step: int = -1,
 ) -> dict[str, Any] | None:
     """Build compact incremental checkpoint; unqualified small DBs still keep `tr_inc` if present."""
     state: dict[str, Any] = {"v": 1}
@@ -48,10 +78,12 @@ def build_db_inc_checkpoint(
         db_size = 0
 
     gen_idxs: list[int] = meta_stats.get("gen_idxs") or []
+    max_step_idx = int(meta_stats.get("max_step_idx", -1))
     qualifies = (
         db_size >= MIN_INCREMENTAL_DB_BYTES and int(meta_stats.get("step_count") or 0) >= MIN_INCREMENTAL_STEPS
         and not used_meta_ts and not bool(meta_stats.get("has_running"))
         and all_gen_direct_ts and bool(gen_idxs) and any(r.kind == KIND_REGULAR for r in raw_records)
+        and max_gen_ref_step <= max_step_idx
     )
     if not qualifies:
         return state if len(state) > 1 else None
@@ -109,21 +141,23 @@ def _check_prefix_sigs(cur: sqlite3.Cursor, db_inc: dict[str, Any]) -> tuple[lis
 
 
 def _verify_and_fetch_delta(conn: sqlite3.Connection, db_inc: dict[str, Any], valid_upper: int) -> dict[str, Any] | None:
-    cur = conn.cursor()
-    checked = _check_prefix_sigs(cur, db_inc)
-    if checked is None:
-        return None
-    prefix_step, prev_last_blob = checked
-    last_step_idx, last_gen_idx = int(db_inc["last_step_idx"]), int(db_inc["last_gen_idx"])
+    with sqlite_ro_snapshot(conn) as cur:
+        checked = _check_prefix_sigs(cur, db_inc)
+        if checked is None:
+            return None
+        prefix_step, prev_last_blob = checked
+        last_step_idx, last_gen_idx = int(db_inc["last_step_idx"]), int(db_inc["last_gen_idx"])
 
-    delta_step_rows = query_step_rows(cur, after_idx=last_step_idx)
-    delta_batch = decode_step_rows(delta_step_rows, valid_upper)
-    if delta_batch.has_running:
-        return None
-    delta_gen = cur.execute(
-        "SELECT idx, data FROM gen_metadata WHERE idx > ? AND data IS NOT NULL AND length(data) <= ? ORDER BY idx",
-        (last_gen_idx, MAX_PROTO_BLOB_BYTES),
-    ).fetchall()
+        delta_step_rows = query_step_rows(cur, after_idx=last_step_idx)
+        delta_batch = decode_step_rows(delta_step_rows, valid_upper)
+        if delta_batch.has_running:
+            return None
+        delta_gen = cur.execute(
+            "SELECT idx, data FROM gen_metadata WHERE idx > ? AND data IS NOT NULL AND length(data) <= ? ORDER BY idx",
+            (last_gen_idx, MAX_PROTO_BLOB_BYTES),
+        ).fetchall()
+        gen_cnt = int(cur.execute("SELECT COUNT(*) FROM gen_metadata").fetchone()[0])
+        gen_len = int(cur.execute("SELECT COALESCE(SUM(length(data)), 0) FROM gen_metadata").fetchone()[0])
     return {
         "batch": delta_batch,
         "gen": [(int(i), b) for i, b in delta_gen if isinstance(i, int)],
@@ -135,10 +169,39 @@ def _verify_and_fetch_delta(conn: sqlite3.Connection, db_inc: dict[str, Any], va
             prefix_step[2] + sum(int(r[1] or 0) for r in delta_step_rows),
             prefix_step[3] + sum(len(r[4]) for r in delta_step_rows if isinstance(r[4], (bytes, bytearray, memoryview))),
         ],
-        "gen_cnt": int(cur.execute("SELECT COUNT(*) FROM gen_metadata").fetchone()[0]),
-        "gen_len": int(cur.execute("SELECT COALESCE(SUM(length(data)), 0) FROM gen_metadata").fetchone()[0]),
+        "gen_cnt": gen_cnt,
+        "gen_len": gen_len,
         "last_blob": delta_gen[-1][1] if delta_gen else prev_last_blob,
     }
+
+
+def _decode_delta_gen_records(
+    delta_gen: list[tuple[int, bytes]],
+    delta_tables: NativeDbTables,
+    sorted_idxs: list[int],
+    sorted_ts: list[tuple[int, int]],
+    db_inc: dict[str, Any],
+    cur_max_step: int,
+    valid_upper: int,
+) -> tuple[list[tuple[int, int, RawRecord]], list[tuple[list[int], str, int, int, int]], int, dict[str, int]] | None:
+    last_step_idx = int(db_inc["last_step_idx"])
+    limit_by_model = dict(db_inc["model_ctx_limits"])
+    latest_ctx, has_any_rep = int(db_inc["latest_ctx_limit"]), bool(db_inc["has_any_reported"])
+    ordered_new: list[tuple[int, int, RawRecord]] = []
+    gen_turns: list[tuple[list[int], str, int, int, int]] = []
+    for ord_i, (_gidx, blob) in enumerate(delta_gen):
+        row = _decode_single_gen_blob(ord_i, blob, delta_tables, sorted_idxs, sorted_ts, valid_upper)
+        if row is None:
+            continue
+        out_of_range = any(si <= last_step_idx or si > cur_max_step for si in row.step_indices)
+        if row.direct_ts is None or (not has_any_rep and row.row_ctx_limit > 0) or out_of_range:
+            return None
+        latest_ctx = _update_model_ctx_limit(row, limit_by_model, latest_ctx, has_any_rep)
+        step_key = min(row.step_indices) if row.step_indices else (last_step_idx + 1 + ord_i)
+        ordered_new.append((step_key, len(ordered_new), RawRecord(row.direct_ts, row.model, row.inp_t, row.cch_t, row.out_t, row.dur_s, KIND_REGULAR, row.ttft_s)))
+        if row.step_indices:
+            gen_turns.append((row.step_indices, row.model, row.inp_t, row.cch_t, row.out_t))
+    return ordered_new, gen_turns, latest_ctx, limit_by_model
 
 
 def _decode_delta_payload(
@@ -157,22 +220,12 @@ def _decode_delta_payload(
         [], delta_batch.browser_billed, int(db_inc["default_enum"]) or delta_batch.default_enum,
         delta_batch.user_msgs, [(b,) for _, b in delta_gen], delta_batch.tool_steps,
     )
-
-    limit_by_model = dict(db_inc["model_ctx_limits"])
-    latest_ctx, has_any_rep = int(db_inc["latest_ctx_limit"]), bool(db_inc["has_any_reported"])
-    ordered_new: list[tuple[int, int, RawRecord]] = []
-    gen_turns: list[tuple[list[int], str, int, int, int]] = []
-    for ord_i, (_gidx, blob) in enumerate(delta_gen):
-        row = _decode_single_gen_blob(ord_i, blob, delta_tables, sorted_idxs, sorted_ts, valid_upper)
-        if row is None:
-            continue
-        if row.direct_ts is None or (not has_any_rep and row.row_ctx_limit > 0) or any(si <= last_step_idx for si in row.step_indices):
-            return None
-        latest_ctx = _update_model_ctx_limit(row, limit_by_model, latest_ctx, has_any_rep)
-        step_key = min(row.step_indices) if row.step_indices else (last_step_idx + 1 + ord_i)
-        ordered_new.append((step_key, len(ordered_new), RawRecord(row.direct_ts, row.model, row.inp_t, row.cch_t, row.out_t, row.dur_s, KIND_REGULAR)))
-        if row.step_indices:
-            gen_turns.append((row.step_indices, row.model, row.inp_t, row.cch_t, row.out_t))
+    gen_res = _decode_delta_gen_records(
+        delta_gen, delta_tables, sorted_idxs, sorted_ts, db_inc, max(last_step_idx, delta_batch.max_step_idx), valid_upper
+    )
+    if gen_res is None:
+        return None
+    ordered_new, gen_turns, latest_ctx, limit_by_model = gen_res
 
     def _fb_ts(_ord: int, *, step_idx: int | None = None, total_ords: int | None = None) -> int | None:
         del total_ords
@@ -185,7 +238,11 @@ def _decode_delta_payload(
         ordered_new.append((s_idx, len(ordered_new), RawRecord(rts, model_b, inp_b, cch_b, out_b, 0, KIND_BROWSER_SUBAGENT)))
 
     ordered_new.sort(key=lambda item: (item[2].ts, item[0], item[1]))
-    new_tools = _build_native_tool_calls(delta_tables, gen_turns, fallback_resolver=_fb_ts, valid_upper=valid_upper)
+    new_tools = _build_native_tool_calls(
+        delta_tables, gen_turns, fallback_resolver=_fb_ts, valid_upper=valid_upper, strict_ts=True
+    )
+    if new_tools is None:
+        return None
     return [item[2] for item in ordered_new], new_tools, latest_ctx, limit_by_model
 
 
@@ -196,8 +253,21 @@ def _build_next_inc_extraction(
     tr_ok: bool, new_tr_inc: dict[str, Any] | None,
 ) -> NativeDbExtraction:
     delta_batch: DecodedStepBatch = fetched["batch"]
-    merged_records = sorted([*prev_extracted.raw_records, *new_recs], key=lambda r: r.ts)
-    merged_tools = sorted([*prev_extracted.raw_tools, *new_tools], key=lambda tc: tc.ts)
+    # Preserve causal order within identical timestamps: prefix batch (0) strictly precedes appended delta (1).
+    rec_items = [
+        (r.ts, 0, i, r) for i, r in enumerate(prev_extracted.raw_records)
+    ] + [
+        (r.ts, 1, i, r) for i, r in enumerate(new_recs)
+    ]
+    rec_items.sort(key=lambda item: (item[0], item[1], item[2]))
+    merged_records = [item[3] for item in rec_items]
+    tool_items = [
+        (tc.ts, 0, i, tc) for i, tc in enumerate(prev_extracted.raw_tools)
+    ] + [
+        (tc.ts, 1, i, tc) for i, tc in enumerate(new_tools)
+    ]
+    tool_items.sort(key=lambda item: (item[0], item[1], item[2]))
+    merged_tools = [item[3] for item in tool_items]
     merged_ts_tail = sorted(({int(k): int(v) for k, v in db_inc["tail_step_ts"]} | delta_batch.step_ts_by_idx).items())[-_TAIL_STEP_TS_KEEP:]
     next_db_inc = dict(db_inc)
     next_db_inc.update({
@@ -257,14 +327,13 @@ def try_collect_native_db_incremental(
 
     clean_len_box: list[int] = []
     tr_inc_box: list[dict[str, Any] | None] = []
-    try:
-        ckpt_with_step, first_user, tr_comp_by_step, tr_comp_no_step, tr_ok = scan_ckpt_fn(
-            transcript_path, need_first_user=need_first_user, max_valid_ts=valid_upper, clean_len_out=clean_len_box,
-            prev_tr_inc=prev_inc_state.get("tr_inc"), prev_first_user=prev_extracted.first_user_content,
-            prev_clean_len=prev_extracted.first_user_clean_len, tr_inc_out=tr_inc_box,
-        )
-    except TypeError:
+    if not _fn_accepts_kwarg(scan_ckpt_fn, "prev_tr_inc"):
         return None
+    ckpt_with_step, first_user, tr_comp_by_step, tr_comp_no_step, tr_ok = scan_ckpt_fn(
+        transcript_path, need_first_user=need_first_user, max_valid_ts=valid_upper, clean_len_out=clean_len_box,
+        prev_tr_inc=prev_inc_state.get("tr_inc"), prev_first_user=prev_extracted.first_user_content,
+        prev_clean_len=prev_extracted.first_user_clean_len, tr_inc_out=tr_inc_box,
+    )
 
     prev_db_comp = {int(x[0]): RawRecord(int(x[1]), str(x[2]), int(x[3]), int(x[4]), int(x[5]), 0, KIND_COMPACTION) for x in db_inc["db_comp_by_step"]}
     all_db_comp_steps = set(int(x) for x in db_inc["db_compaction_steps"]) | fetched["batch"].db_compaction_steps

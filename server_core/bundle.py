@@ -48,13 +48,7 @@ class _BundleSnapshot:
 _BUNDLE_LOCK = threading.Lock()
 _BUNDLE_CACHE: dict[Path, _BundleSnapshot] = {}
 _BUNDLE_VERIFIED_MONO: dict[Path, float] = {}
-
-
-def clear_bundle_cache() -> None:
-    """Clear in-memory asset bundle cache and freshness timestamps (used in tests)."""
-    with _BUNDLE_LOCK:
-        _BUNDLE_CACHE.clear()
-        _BUNDLE_VERIFIED_MONO.clear()
+_BUNDLE_INFLIGHT: dict[Path, threading.Event] = {}
 
 
 def _extract_safe_asset_paths(base_dir: Path, raw_rels: list[str], suffix: str) -> list[tuple[str, Path]]:
@@ -200,15 +194,12 @@ def _select_bundle_kind(snap: _BundleSnapshot, kind: str) -> tuple[CachedFile, s
     return None
 
 
-def _resolve_active_snapshot(root: Path, *, sleep_fn: Callable[[float], None]) -> _BundleSnapshot | None:
-    use_ttl = sleep_fn is time.sleep
-    now_mono = time.monotonic()
-    with _BUNDLE_LOCK:
-        cached = _BUNDLE_CACHE.get(root)
-        verified_at = _BUNDLE_VERIFIED_MONO.get(root, 0.0)
-        if cached is not None and use_ttl and (now_mono - verified_at) < BUNDLE_FRESH_TTL_SEC:
-            return cached
-
+def _refresh_snapshot_unlocked(
+    root: Path,
+    cached: _BundleSnapshot | None,
+    *,
+    sleep_fn: Callable[[float], None],
+) -> _BundleSnapshot | None:
     if cached is not None and _is_snapshot_fresh(cached, sleep_fn=sleep_fn):
         with _BUNDLE_LOCK:
             if _BUNDLE_CACHE.get(root) is cached:
@@ -216,16 +207,38 @@ def _resolve_active_snapshot(root: Path, *, sleep_fn: Callable[[float], None]) -
         return cached
 
     built = _build_bundle_snapshot(root, sleep_fn=sleep_fn)
-    if built is None:
-        return None
     with _BUNDLE_LOCK:
-        existing = _BUNDLE_CACHE.get(root)
-        if existing is not None and existing is not cached and _is_snapshot_fresh(existing, sleep_fn=sleep_fn):
-            _BUNDLE_VERIFIED_MONO[root] = time.monotonic()
-            return existing
+        if built is None:
+            _BUNDLE_CACHE.pop(root, None)
+            _BUNDLE_VERIFIED_MONO.pop(root, None)
+            return None
         _BUNDLE_CACHE[root] = built
         _BUNDLE_VERIFIED_MONO[root] = time.monotonic()
         return built
+
+
+def _resolve_active_snapshot(root: Path, *, sleep_fn: Callable[[float], None]) -> _BundleSnapshot | None:
+    use_ttl = sleep_fn is time.sleep
+    while True:
+        with _BUNDLE_LOCK:
+            cached = _BUNDLE_CACHE.get(root)
+            verified_at = _BUNDLE_VERIFIED_MONO.get(root, 0.0)
+            if cached is not None and use_ttl and (time.monotonic() - verified_at) < BUNDLE_FRESH_TTL_SEC:
+                return cached
+            wait_ev = _BUNDLE_INFLIGHT.get(root)
+            if wait_ev is None:
+                my_ev = threading.Event()
+                _BUNDLE_INFLIGHT[root] = my_ev
+                break
+        wait_ev.wait()
+
+    try:
+        return _refresh_snapshot_unlocked(root, cached, sleep_fn=sleep_fn)
+    finally:
+        with _BUNDLE_LOCK:
+            if _BUNDLE_INFLIGHT.get(root) is my_ev:
+                _BUNDLE_INFLIGHT.pop(root, None)
+        my_ev.set()
 
 
 def get_bundled_resource(

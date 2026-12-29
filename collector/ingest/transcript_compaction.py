@@ -139,7 +139,11 @@ def _try_parse_real_checkpoint_line(raw_line: bytes) -> tuple[dict[str, Any], _L
         return None
 
     step_index = entry.get("step_index")
-    step_key = step_index if isinstance(step_index, int) and not isinstance(step_index, bool) else None
+    step_key = (
+        step_index
+        if isinstance(step_index, int) and not isinstance(step_index, bool) and step_index >= 0
+        else None
+    )
     created_str = str(entry.get("created_at") or "").strip()
     inp = safe_nonneg_int(entry.get("input_tokens"))
     cch = safe_nonneg_int(entry.get("cache_read_tokens"))
@@ -225,13 +229,22 @@ class _ScanAccumulator:
         self.seen_ckpt: set[tuple[int | None, str, int, int, int]] = set()
 
 
-def _export_tr_inc(path: Path, offset: int, tail_sig: str, acc: _ScanAccumulator) -> dict[str, Any]:
+def _export_tr_inc(
+    path: Path,
+    offset: int,
+    tail_sig: str,
+    acc: _ScanAccumulator,
+    *,
+    first_user_checked: bool = False,
+) -> dict[str, Any]:
+    found = acc.first_user_box[0] is not None
     return {
         "v": 1,
         "path": os.path.normcase(str(path)),
         "offset": offset,
         "tail_sig": tail_sig,
-        "first_user_found": acc.first_user_box[0] is not None,
+        "first_user_found": found,
+        "first_user_checked": bool(first_user_checked or found),
         "ckpt_rows": [list(r) for r in acc.ckpt_rows],
         "counts_by_step": {str(k): v for k, v in acc.counts_by_step.items()},
         "no_step": acc.no_step,

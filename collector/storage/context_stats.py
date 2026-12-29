@@ -18,7 +18,7 @@ _MAX_SQLITE_INT64 = (1 << 63) - 1
 
 
 class _RecordAggState(NamedTuple):
-    record_rows: list[tuple[int, int, int, int, int, str, int, int, int, float, int]]
+    record_rows: list[tuple[int, int, int, int, int, str, int, int, int, float, int, float]]
     model_total_tokens: list[int]
     model_total_reqs: list[int]
     ws_agg: dict[str, list[Any]]
@@ -58,7 +58,7 @@ def _safe_sqlite_int(val: Any) -> int:
 def _sanitize_duration(raw_dur: Any) -> float:
     try:
         val = float(raw_dur)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
     return val if (math.isfinite(val) and val > 0.0) else 0.0
 
@@ -75,7 +75,7 @@ def _parse_slow_record_fields(
     try:
         ts_f = float(rec[0])
         c_idx, m_idx = int(rec[1]), int(rec[2])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not is_valid_record_ts(ts_f, max_ts=valid_upper):
         return None
@@ -88,12 +88,110 @@ def _parse_slow_record_fields(
     if len(rec) >= 8 and rec[7] is not None:
         try:
             rk = int(rec[7])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             rk = KIND_REGULAR
         kind = rk if rk in (KIND_COMPACTION, KIND_BROWSER_SUBAGENT) else KIND_REGULAR
     else:
         kind = KIND_COMPACTION if (cc_model_idx >= 0 and m_idx == cc_model_idx) else KIND_REGULAR
     return int(ts_f), c_idx, m_idx, inp, cch, out, dur, kind
+
+
+def _parse_record_entry(
+    rec: Any,
+    *,
+    n_convs: int,
+    n_models: int,
+    cc_model_idx: int,
+    valid_upper: int,
+) -> tuple[int, int, int, int, int, int, float, int] | None:
+    if not isinstance(rec, (list, tuple)) or len(rec) < 7:
+        return None
+    r0, r1, r2, v3, v4, v5, v6 = rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], rec[6]
+    rlen = len(rec)
+    # Hot path: inline exact `type(...) is int/float` checks to avoid slow conversions on canonical records.
+    if (
+        type(r0) is int and type(r1) is int and type(r2) is int
+        and type(v3) is int and type(v4) is int and type(v5) is int
+        and type(v6) in (int, float) and (rlen < 8 or type(rec[7]) is int)
+    ):
+        if r0 < MIN_VALID_EPOCH_SEC or r0 > valid_upper or not (0 <= r1 < n_convs and 0 <= r2 < n_models):
+            return None
+        inp = v3 if 0 <= v3 <= _MAX_SQLITE_INT64 else _safe_sqlite_int(v3)
+        cch = v4 if 0 <= v4 <= _MAX_SQLITE_INT64 else _safe_sqlite_int(v4)
+        out = v5 if 0 <= v5 <= _MAX_SQLITE_INT64 else _safe_sqlite_int(v5)
+        dur = (
+            (float(v6) if 0 < v6 <= _MAX_SQLITE_INT64 else _sanitize_duration(v6))
+            if type(v6) is int
+            else (v6 if (math.isfinite(v6) and v6 > 0.0) else 0.0)
+        )
+        if rlen >= 8:
+            rk = rec[7]
+            kind = rk if (rk == KIND_COMPACTION or rk == KIND_BROWSER_SUBAGENT) else KIND_REGULAR
+        else:
+            kind = KIND_COMPACTION if (cc_model_idx >= 0 and r2 == cc_model_idx) else KIND_REGULAR
+        return r0, r1, r2, inp, cch, out, dur, kind
+    return _parse_slow_record_fields(
+        rec, n_convs=n_convs, n_models=n_models, cc_model_idx=cc_model_idx, valid_upper=valid_upper
+    )
+
+
+def _init_record_agg_state(n_convs: int, n_models: int) -> _RecordAggState:
+    return _RecordAggState(
+        record_rows=[],
+        model_total_tokens=[0] * n_models,
+        model_total_reqs=[0] * n_models,
+        ws_agg={},
+        latest_reg_ts=[-1] * n_convs,
+        latest_reg_seq=[-1] * n_convs,
+        latest_reg_ctx=[0] * n_convs,
+        latest_reg_model=[-1] * n_convs,
+        reg_peak_ctx=[0] * n_convs,
+        latest_comp_ts=[-1] * n_convs,
+        latest_comp_seq=[-1] * n_convs,
+        comp_peak_ctx=[0] * n_convs,
+        cc_rec_count=[0] * n_convs,
+        compaction_tokens=[0] * n_convs,
+        rec_first_ts=[0] * n_convs,
+        rec_last_ts=[0] * n_convs,
+        conv_model_peaks=[{} for _ in range(n_convs)],
+        min_ts=None,
+        max_ts=None,
+    )
+
+
+def _update_conv_ctx_counters(
+    state: _RecordAggState,
+    c_idx: int,
+    m_idx: int,
+    ts: int,
+    seq: int,
+    prompt_ctx: int,
+    tot: int,
+    kind: int,
+) -> None:
+    if kind == KIND_COMPACTION:
+        state.cc_rec_count[c_idx] += 1
+        state.compaction_tokens[c_idx] += tot
+        if prompt_ctx > state.comp_peak_ctx[c_idx]:
+            state.comp_peak_ctx[c_idx] = prompt_ctx
+        if ts > state.latest_comp_ts[c_idx] or (ts == state.latest_comp_ts[c_idx] and seq > state.latest_comp_seq[c_idx]):
+            state.latest_comp_ts[c_idx] = ts
+            state.latest_comp_seq[c_idx] = seq
+        peak_key = state.latest_reg_model[c_idx] if state.latest_reg_model[c_idx] >= 0 else -1
+        if prompt_ctx > state.conv_model_peaks[c_idx].get(peak_key, 0):
+            state.conv_model_peaks[c_idx][peak_key] = prompt_ctx
+        return
+    if kind == KIND_BROWSER_SUBAGENT:
+        return
+    if prompt_ctx > state.reg_peak_ctx[c_idx]:
+        state.reg_peak_ctx[c_idx] = prompt_ctx
+    if prompt_ctx > state.conv_model_peaks[c_idx].get(m_idx, 0):
+        state.conv_model_peaks[c_idx][m_idx] = prompt_ctx
+    if ts > state.latest_reg_ts[c_idx] or (ts == state.latest_reg_ts[c_idx] and seq > state.latest_reg_seq[c_idx]):
+        state.latest_reg_ts[c_idx] = ts
+        state.latest_reg_seq[c_idx] = seq
+        state.latest_reg_ctx[c_idx] = prompt_ctx
+        state.latest_reg_model[c_idx] = m_idx
 
 
 def _aggregate_records(
@@ -107,140 +205,39 @@ def _aggregate_records(
     valid_upper: int,
 ) -> _RecordAggState:
     """Single-pass validation & aggregation of payload records into SQLite rows and context counters."""
-    min_valid_ts = MIN_VALID_EPOCH_SEC
-    max_int64 = _MAX_SQLITE_INT64
-    isfinite = math.isfinite
-
-    model_total_tokens = [0] * n_models
-    model_total_reqs = [0] * n_models
-    ws_agg: dict[str, list[Any]] = {}
-
-    latest_reg_ts = [-1] * n_convs
-    latest_reg_seq = [-1] * n_convs
-    latest_reg_ctx = [0] * n_convs
-    latest_reg_model = [-1] * n_convs
-    reg_peak_ctx = [0] * n_convs
-
-    latest_comp_ts = [-1] * n_convs
-    latest_comp_seq = [-1] * n_convs
-    comp_peak_ctx = [0] * n_convs
-    cc_rec_count = [0] * n_convs
-    compaction_tokens = [0] * n_convs
-    conv_model_peaks: list[dict[int, int]] = [{} for _ in range(n_convs)]
-
-    rec_first_ts = [0] * n_convs
-    rec_last_ts = [0] * n_convs
+    st = _init_record_agg_state(n_convs, n_models)
     min_ts: int | None = None
     max_ts: int | None = None
-
-    record_rows: list[tuple[int, int, int, int, int, str, int, int, int, float, int]] = []
-    append_rec = record_rows.append
+    append_rec = st.record_rows.append
     seq = 0
-
-    # Hot path: inline exact `type(...) is int/float` checks to avoid ~150k helper calls per sync.
     for rec in records_raw:
-        if not isinstance(rec, (list, tuple)) or len(rec) < 7:
+        parsed = _parse_record_entry(
+            rec, n_convs=n_convs, n_models=n_models, cc_model_idx=cc_model_idx, valid_upper=valid_upper
+        )
+        if parsed is None:
             continue
-        r0, r1, r2, v3, v4, v5, v6 = rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], rec[6]
-        rlen = len(rec)
-        if (
-            type(r0) is int
-            and type(r1) is int
-            and type(r2) is int
-            and type(v3) is int
-            and type(v4) is int
-            and type(v5) is int
-            and type(v6) in (int, float)
-            and (rlen < 8 or type(rec[7]) is int)
-        ):
-            if r0 < min_valid_ts or r0 > valid_upper or r1 < 0 or r1 >= n_convs or r2 < 0 or r2 >= n_models:
-                continue
-            ts, c_idx, m_idx = r0, r1, r2
-            inp = v3 if 0 <= v3 <= max_int64 else _safe_sqlite_int(v3)
-            cch = v4 if 0 <= v4 <= max_int64 else _safe_sqlite_int(v4)
-            out = v5 if 0 <= v5 <= max_int64 else _safe_sqlite_int(v5)
-            dur = (float(v6) if v6 > 0 else 0.0) if type(v6) is int else (v6 if (isfinite(v6) and v6 > 0.0) else 0.0)
-            if rlen >= 8:
-                rk = rec[7]
-                kind = rk if (rk == KIND_COMPACTION or rk == KIND_BROWSER_SUBAGENT) else KIND_REGULAR
-            else:
-                kind = KIND_COMPACTION if (cc_model_idx >= 0 and m_idx == cc_model_idx) else KIND_REGULAR
-        else:
-            parsed = _parse_slow_record_fields(
-                rec, n_convs=n_convs, n_models=n_models, cc_model_idx=cc_model_idx, valid_upper=valid_upper
-            )
-            if parsed is None:
-                continue
-            ts, c_idx, m_idx, inp, cch, out, dur, kind = parsed
-
+        ts, c_idx, m_idx, inp, cch, out, dur, kind = parsed
         ws = conv_ws[c_idx]
         tot = inp + cch + out
-        append_rec((seq, ts, c_idx, root_of[c_idx], m_idx, ws, inp, cch, out, dur, kind))
-
-        if min_ts is None or ts < min_ts:
-            min_ts = ts
-        if max_ts is None or ts > max_ts:
-            max_ts = ts
-        if rec_first_ts[c_idx] == 0 or ts < rec_first_ts[c_idx]:
-            rec_first_ts[c_idx] = ts
-        if ts > rec_last_ts[c_idx]:
-            rec_last_ts[c_idx] = ts
-
-        model_total_tokens[m_idx] += tot
-        model_total_reqs[m_idx] += 1
-        ws_entry = ws_agg.get(ws)
+        ttft = _sanitize_duration(rec[8]) if len(rec) > 8 else 0.0
+        append_rec((seq, ts, c_idx, root_of[c_idx], m_idx, ws, inp, cch, out, dur, kind, ttft))
+        min_ts = ts if (min_ts is None or ts < min_ts) else min_ts
+        max_ts = ts if (max_ts is None or ts > max_ts) else max_ts
+        if st.rec_first_ts[c_idx] == 0 or ts < st.rec_first_ts[c_idx]:
+            st.rec_first_ts[c_idx] = ts
+        if ts > st.rec_last_ts[c_idx]:
+            st.rec_last_ts[c_idx] = ts
+        st.model_total_tokens[m_idx] += tot
+        st.model_total_reqs[m_idx] += 1
+        ws_entry = st.ws_agg.get(ws)
         if ws_entry is None:
-            ws_agg[ws] = ["", 1, 0, tot]
+            st.ws_agg[ws] = ["", 1, 0, tot]
         else:
             ws_entry[1] += 1
             ws_entry[3] += tot
-
-        prompt_ctx = inp + cch
-        if kind == KIND_COMPACTION:
-            cc_rec_count[c_idx] += 1
-            compaction_tokens[c_idx] += tot
-            if prompt_ctx > comp_peak_ctx[c_idx]:
-                comp_peak_ctx[c_idx] = prompt_ctx
-            if ts > latest_comp_ts[c_idx] or (ts == latest_comp_ts[c_idx] and seq > latest_comp_seq[c_idx]):
-                latest_comp_ts[c_idx] = ts
-                latest_comp_seq[c_idx] = seq
-            act_m = latest_reg_model[c_idx]
-            peak_key = act_m if act_m >= 0 else -1
-            if prompt_ctx > conv_model_peaks[c_idx].get(peak_key, 0):
-                conv_model_peaks[c_idx][peak_key] = prompt_ctx
-        elif kind != KIND_BROWSER_SUBAGENT:
-            if prompt_ctx > reg_peak_ctx[c_idx]:
-                reg_peak_ctx[c_idx] = prompt_ctx
-            if prompt_ctx > conv_model_peaks[c_idx].get(m_idx, 0):
-                conv_model_peaks[c_idx][m_idx] = prompt_ctx
-            if ts > latest_reg_ts[c_idx] or (ts == latest_reg_ts[c_idx] and seq > latest_reg_seq[c_idx]):
-                latest_reg_ts[c_idx] = ts
-                latest_reg_seq[c_idx] = seq
-                latest_reg_ctx[c_idx] = prompt_ctx
-                latest_reg_model[c_idx] = m_idx
+        _update_conv_ctx_counters(st, c_idx, m_idx, ts, seq, inp + cch, tot, kind)
         seq += 1
-
-    return _RecordAggState(
-        record_rows=record_rows,
-        model_total_tokens=model_total_tokens,
-        model_total_reqs=model_total_reqs,
-        ws_agg=ws_agg,
-        latest_reg_ts=latest_reg_ts,
-        latest_reg_seq=latest_reg_seq,
-        latest_reg_ctx=latest_reg_ctx,
-        latest_reg_model=latest_reg_model,
-        reg_peak_ctx=reg_peak_ctx,
-        latest_comp_ts=latest_comp_ts,
-        latest_comp_seq=latest_comp_seq,
-        comp_peak_ctx=comp_peak_ctx,
-        cc_rec_count=cc_rec_count,
-        compaction_tokens=compaction_tokens,
-        rec_first_ts=rec_first_ts,
-        rec_last_ts=rec_last_ts,
-        conv_model_peaks=conv_model_peaks,
-        min_ts=min_ts,
-        max_ts=max_ts,
-    )
+    return st._replace(min_ts=min_ts, max_ts=max_ts)
 
 
 def _resolve_conv_ctx_metrics(
@@ -287,12 +284,48 @@ def _resolve_conv_ctx_metrics(
             continue
         m_lim = max(_limit_for_model(m_idx), pk) if explicit_map is None and m_idx != latest_m_idx else _limit_for_model(m_idx)
         if m_lim > 0:
-            pct = (pk / m_lim) * 100.0
-            if pct > best_pct:
-                best_pct = pct
+            best_pct = max(best_pct, (pk / m_lim) * 100.0)
     if best_pct <= 0.0 and all_peak > 0:
         best_pct = (all_peak / eff_limit) * 100.0
     return eff_limit, best_pct
+
+
+def finalize_single_conv_ctx_metrics(
+    *,
+    ctx_limit: Any,
+    raw_compactions: Any,
+    model_ctx_limits: dict[str, int] | None,
+    models: list[str],
+    latest_reg_ts: int,
+    latest_reg_seq: int,
+    latest_reg_ctx: int,
+    latest_reg_model: int,
+    reg_peak_ctx: int,
+    latest_comp_ts: int,
+    latest_comp_seq: int,
+    comp_peak_ctx: int,
+    cc_rec_count: int,
+    model_peaks: dict[int, int],
+) -> tuple[int, int, int, int, int, int, int, float]:
+    """Single canonical D1/D2/D7 context occupancy & compaction state machine shared by full & incremental paths."""
+    h_reg = 1 if latest_reg_seq >= 0 else 0
+    j_comp = 1 if (
+        latest_comp_seq >= 0
+        and (
+            h_reg == 0
+            or latest_comp_ts > latest_reg_ts
+            or (latest_comp_ts == latest_reg_ts and latest_comp_seq > latest_reg_seq)
+        )
+    ) else 0
+    cur_ctx = min(latest_reg_ctx, _MAX_SQLITE_INT64) if (j_comp == 0 and h_reg == 1) else 0
+    all_peak = min(max(reg_peak_ctx, comp_peak_ctx), _MAX_SQLITE_INT64)
+    peak_ctx = min(reg_peak_ctx, _MAX_SQLITE_INT64) if reg_peak_ctx > 0 else all_peak
+    eff_comp = max(_safe_sqlite_int(raw_compactions), cc_rec_count)
+    eff_lim, best_pct = _resolve_conv_ctx_metrics(
+        {"ctx_limit": ctx_limit, "model_ctx_limits": model_ctx_limits},
+        models, latest_reg_model, model_peaks, all_peak,
+    )
+    return h_reg, j_comp, cur_ctx, peak_ctx, all_peak, eff_comp, eff_lim, best_pct
 
 
 def _compute_conv_context_stats(
@@ -303,49 +336,34 @@ def _compute_conv_context_stats(
     """Compute D1/D2/D7 context occupancy, peaks, per-model max_ctx_pct, and compactions."""
     n_convs = len(convs_raw)
     model_names = models or []
-    has_regular = [0] * n_convs
-    just_compacted = [0] * n_convs
-    cur_ctx = [0] * n_convs
-    all_peak_ctx = [0] * n_convs
-    peak_ctx = [0] * n_convs
-    compactions = [0] * n_convs
-    eff_ctx_limit = [0] * n_convs
-    max_ctx_pct = [-1.0] * n_convs
+    has_regular, just_compacted, cur_ctx = [0] * n_convs, [0] * n_convs, [0] * n_convs
+    all_peak_ctx, peak_ctx, compactions = [0] * n_convs, [0] * n_convs, [0] * n_convs
+    eff_ctx_limit, max_ctx_pct = [0] * n_convs, [-1.0] * n_convs
 
     for i, cv in enumerate(convs_raw):
-        h_reg = 1 if rec_state.latest_reg_seq[i] >= 0 else 0
-        has_regular[i] = h_reg
-        j_comp = 1 if (
-            rec_state.latest_comp_seq[i] >= 0
-            and (
-                h_reg == 0
-                or rec_state.latest_comp_ts[i] > rec_state.latest_reg_ts[i]
-                or (
-                    rec_state.latest_comp_ts[i] == rec_state.latest_reg_ts[i]
-                    and rec_state.latest_comp_seq[i] > rec_state.latest_reg_seq[i]
-                )
-            )
-        ) else 0
-        just_compacted[i] = j_comp
-        cur_ctx[i] = min(rec_state.latest_reg_ctx[i], _MAX_SQLITE_INT64) if (j_comp == 0 and h_reg == 1) else 0
-        ap = min(max(rec_state.reg_peak_ctx[i], rec_state.comp_peak_ctx[i]), _MAX_SQLITE_INT64)
-        all_peak_ctx[i] = ap
-        peak_ctx[i] = min(rec_state.reg_peak_ctx[i], _MAX_SQLITE_INT64) if rec_state.reg_peak_ctx[i] > 0 else ap
-        raw_comp = _safe_sqlite_int(cv.get("compactions"))
-        compactions[i] = max(raw_comp, rec_state.cc_rec_count[i])
-        eff_lim, best_pct = _resolve_conv_ctx_metrics(
-            cv, model_names, rec_state.latest_reg_model[i], rec_state.conv_model_peaks[i], ap
+        raw_map = cv.get("model_ctx_limits")
+        h_reg, j_comp, c_ctx, pk_ctx, ap, e_comp, e_lim, b_pct = finalize_single_conv_ctx_metrics(
+            ctx_limit=cv.get("ctx_limit"),
+            raw_compactions=cv.get("compactions"),
+            model_ctx_limits=raw_map if isinstance(raw_map, dict) else None,
+            models=model_names,
+            latest_reg_ts=rec_state.latest_reg_ts[i],
+            latest_reg_seq=rec_state.latest_reg_seq[i],
+            latest_reg_ctx=rec_state.latest_reg_ctx[i],
+            latest_reg_model=rec_state.latest_reg_model[i],
+            reg_peak_ctx=rec_state.reg_peak_ctx[i],
+            latest_comp_ts=rec_state.latest_comp_ts[i],
+            latest_comp_seq=rec_state.latest_comp_seq[i],
+            comp_peak_ctx=rec_state.comp_peak_ctx[i],
+            cc_rec_count=rec_state.cc_rec_count[i],
+            model_peaks=rec_state.conv_model_peaks[i],
         )
-        eff_ctx_limit[i] = eff_lim
-        max_ctx_pct[i] = best_pct
+        has_regular[i], just_compacted[i], cur_ctx[i] = h_reg, j_comp, c_ctx
+        peak_ctx[i], all_peak_ctx[i], compactions[i] = pk_ctx, ap, e_comp
+        eff_ctx_limit[i], max_ctx_pct[i] = e_lim, b_pct
 
     return _ConvContextState(
-        has_regular=has_regular,
-        just_compacted=just_compacted,
-        cur_ctx=cur_ctx,
-        all_peak_ctx=all_peak_ctx,
-        peak_ctx=peak_ctx,
-        compactions=compactions,
-        eff_ctx_limit=eff_ctx_limit,
-        max_ctx_pct=max_ctx_pct,
+        has_regular=has_regular, just_compacted=just_compacted, cur_ctx=cur_ctx,
+        all_peak_ctx=all_peak_ctx, peak_ctx=peak_ctx, compactions=compactions,
+        eff_ctx_limit=eff_ctx_limit, max_ctx_pct=max_ctx_pct,
     )

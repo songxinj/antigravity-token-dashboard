@@ -11,7 +11,11 @@ from typing import Any, NamedTuple
 from collector.core import constants as C
 from collector.core.model_norm import normalize_model_name
 from collector.core.proto import parse_fields, parse_timestamp_sec, proto_nonneg_int
-from collector.core.sqlite_io import connect_sqlite_ro_with_retry, run_sqlite_ro_with_retry
+from collector.core.sqlite_io import (
+    connect_sqlite_ro_with_retry,
+    run_sqlite_ro_with_retry,
+    sqlite_ro_snapshot,
+)
 from collector.ingest.native_decode import NativeDbTables
 from collector.ingest.native_tools import parse_tool_from_meta_fields
 from collector.ingest.transcript_scan import _is_real_db_compaction
@@ -85,8 +89,6 @@ def _decode_browser_and_tool_step(
     parsed_tool = parse_tool_from_meta_fields(step_idx, status, has_err, mf, valid_upper)
     if parsed_tool is not None:
         tool_steps.append(parsed_tool)
-    if len(meta_blob) > C.MAX_STEP_META_BYTES:
-        return
     f11 = proto_nonneg_int(mf.get(C.PB_STEP_MODEL_ENUM))
     if f11 > 0:
         non_planner_models[step_idx] = f11
@@ -206,7 +208,7 @@ def decode_step_rows(step_rows: list[tuple[Any, ...]], valid_upper: int) -> Deco
     for step_idx, step_type, status, has_err, meta_blob, payload_prefix in step_rows:
         if isinstance(step_idx, int) and step_idx > max_step_idx:
             max_step_idx = step_idx
-        if status == C.STEP_STATUS_RUNNING:
+        if status not in C.TERMINAL_STEP_STATUSES:
             has_running = True
         has_blob = isinstance(meta_blob, (bytes, bytearray, memoryview)) and len(meta_blob) > 0
         valid_step_blob = has_blob and len(meta_blob) <= C.MAX_STEP_META_BYTES
@@ -255,26 +257,34 @@ def _record_table_meta_stats(
     out["last_gen_blob"] = gen_raw[-1][1] if gen_raw else None
 
 
+def _apply_non_planner_model_fallback(
+    batch: DecodedStepBatch, gen_rows: list[tuple[bytes]]
+) -> tuple[dict[int, int], int]:
+    step_model_by_idx, default_enum = batch.step_model_by_idx, batch.default_enum
+    if gen_rows or step_model_by_idx or not batch.non_planner_models:
+        return step_model_by_idx, default_enum
+    for s_idx in sorted(batch.non_planner_models.keys()):
+        enum_val = batch.non_planner_models[s_idx]
+        step_model_by_idx[s_idx] = enum_val
+        if default_enum == 0:
+            default_enum = enum_val
+    return step_model_by_idx, default_enum
+
+
 def _query_native_tables_once(
     conn: sqlite3.Connection, valid_upper: int, *, meta_stats_out: dict[str, Any] | None = None
 ) -> NativeDbTables:
-    cur = conn.cursor()
-    step_rows = query_step_rows(cur)
-    batch = decode_step_rows(step_rows, valid_upper)
-    gen_raw = cur.execute(
-        "SELECT idx, data FROM gen_metadata WHERE data IS NOT NULL AND length(data) <= ? ORDER BY idx",
-        (C.MAX_PROTO_BLOB_BYTES,),
-    ).fetchall()
-    gen_rows = [(blob,) for _idx, blob in gen_raw]
-    step_model_by_idx, default_enum = batch.step_model_by_idx, batch.default_enum
-    if not gen_rows and not step_model_by_idx and batch.non_planner_models:
-        for s_idx in sorted(batch.non_planner_models.keys()):
-            enum_val = batch.non_planner_models[s_idx]
-            step_model_by_idx[s_idx] = enum_val
-            if default_enum == 0:
-                default_enum = enum_val
-    if meta_stats_out is not None:
-        _record_table_meta_stats(cur, step_rows, batch, gen_raw, meta_stats_out)
+    with sqlite_ro_snapshot(conn) as cur:
+        step_rows = query_step_rows(cur)
+        batch = decode_step_rows(step_rows, valid_upper)
+        gen_raw = cur.execute(
+            "SELECT idx, data FROM gen_metadata WHERE data IS NOT NULL AND length(data) <= ? ORDER BY idx",
+            (C.MAX_PROTO_BLOB_BYTES,),
+        ).fetchall()
+        gen_rows = [(blob,) for _idx, blob in gen_raw]
+        step_model_by_idx, default_enum = _apply_non_planner_model_fallback(batch, gen_rows)
+        if meta_stats_out is not None:
+            _record_table_meta_stats(cur, step_rows, batch, gen_raw, meta_stats_out)
     return NativeDbTables(
         batch.step_ts_by_idx, batch.done_step_ts_list, step_model_by_idx, batch.db_compaction_steps,
         batch.db_compaction_billed, batch.browser_billed, default_enum, batch.user_msgs, gen_rows, batch.tool_steps,

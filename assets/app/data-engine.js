@@ -45,7 +45,7 @@
     if (dom.dataSummaryBadge) {
       dom.dataSummaryBadge.hidden = false;
       dom.dataSummaryBadge.textContent =
-        fmtFull(rootCount) + ' 个会话' + (subCount > 0 ? '（+' + fmtFull(subCount) + ' 子代理）' : '') +
+        fmtFull(rootCount) + ' 个会话' + (subCount > 0 ? ' (+' + fmtFull(subCount) + ' 子代理)' : '') +
         ' · ' + fmtFull(recCount) + ' 次请求';
       dom.dataSummaryBadge.title =
         '主会话 ' + fmtFull(rootCount) + ' · 子代理 ' + fmtFull(subCount) + ' · 请求记录 ' + fmtFull(recCount);
@@ -71,7 +71,6 @@
   }
 
   App.showEmptyState = showEmptyState;
-  App.updateTopMeta = updateTopMeta;
   App.updateHeaderMeta = updateTopMeta;
   App.recomputeAndRenderAll = recomputeAndRenderAll;
   App.scheduleRecompute = scheduleRecompute;

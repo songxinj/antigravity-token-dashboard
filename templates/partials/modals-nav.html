@@ -40,7 +40,7 @@
   <div class="modal-header">
     <div class="pricing-modal-head-text">
       <h2 class="modal-title" id="pricingModalTitle">模型参考单价设置</h2>
-      <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075；修改自动持久化至本地 data/settings.json</p>
+      <p class="pricing-modal-sub" id="pricingModalSub">按基础模型家族配置（所有档位共享同一单价）</p>
     </div>
     <button type="button" class="drawer-close" id="pricingCloseBtn" aria-label="关闭单价设置" title="关闭 (Esc)">
       <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
@@ -67,7 +67,7 @@
           <circle cx="9" cy="9" r="5.5" />
           <path d="M13.5 13.5L17 17" />
         </svg>
-        <input type="search" id="pricingSearchInput" class="pricing-search-input" placeholder="搜索模型名称…" autocomplete="off" />
+        <input type="search" id="pricingSearchInput" class="pricing-search-input" placeholder="搜索模型名称…" aria-label="搜索模型名称" autocomplete="off" />
       </div>
       <button type="button" class="btn pricing-toolbar-btn pricing-sync-btn" id="pricingSyncBtn" title="实时拉取最新 USD/CNY 汇率与公开 API 模型参考单价">
         <svg class="sync-icon" viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

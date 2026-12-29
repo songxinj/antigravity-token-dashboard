@@ -1,4 +1,4 @@
-"""Compatibility facade for `dashboard.sqlite` schema v3 builder and RO metadata helpers."""
+"""Compatibility facade for `dashboard.sqlite` schema builder and RO metadata helpers."""
 
 from __future__ import annotations
 

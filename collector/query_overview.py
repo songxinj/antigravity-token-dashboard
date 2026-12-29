@@ -6,6 +6,7 @@ from collector.queries.overview import (
     _collect_multiday_speeds,
     _load_root_workspaces,
     _query_scoped_heatmap,
+    query_heatmap,
     query_overview,
 )
 from collector.query_meta import (
@@ -20,6 +21,7 @@ __all__ = [
     "_load_root_workspaces",
     "_query_prev_kpi",
     "_query_scoped_heatmap",
+    "query_heatmap",
     "query_meta",
     "query_overview",
 ]

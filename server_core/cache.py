@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from collector.core import sqlite_io as _sqlite_io
 from server_core.api_cache import (  # noqa: F401
     API_RESPONSE_CACHE,
     MAX_API_CACHE_ENTRIES,
@@ -247,9 +248,9 @@ def _probe_locked_sqlite(resolved: Path) -> None:
         return
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True, timeout=0.1)
+        conn = sqlite3.connect(f"{_sqlite_io._sqlite_file_uri(resolved)}?mode=ro", uri=True, timeout=0.1)
         conn.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
-    except BaseException as exc:
+    except Exception as exc:
         if is_transient_win_lock(exc):
             raise TransientFileLockError(str(resolved)) from exc
     finally:

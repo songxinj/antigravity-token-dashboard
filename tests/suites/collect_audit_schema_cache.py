@@ -1,4 +1,4 @@
-"""Audit regression tests: SQLite schema v3 artifact parity, workspace disambiguation, and cache sizing."""
+"""Audit regression tests: SQLite artifact parity, workspace disambiguation, and cache sizing."""
 
 from __future__ import annotations
 
@@ -21,6 +21,28 @@ from tests.helpers.collect_fixtures import (  # noqa: E402
 
 
 class AuditSchemaAndCacheRegressionTests(unittest.TestCase):
+    def test_ttft_trend_keeps_missing_intervals(self) -> None:
+        from collector.queries.overview import _ttft_stats
+        stats = _ttft_stats([(600, 1.0), (620, 3.0), (1800, 4.0)], 0, None)
+        self.assertEqual(stats["ttft_trend"]["p50"], [2.0, None, 4.0])
+        self.assertEqual(stats["ttft_p50_s"], 3.0)
+
+    def test_ttft_excludes_missing_measurements_and_survives_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, out = Path(tmp) / "antigravity", Path(tmp) / "out"
+            create_conv_db(
+                root / "conversations" / "timing.db",
+                steps=[(0, 14, 3, None)],
+                gen_blobs=[build_gen_blob(emb_ts=1795000100 + i, ttft_sec=t) for i, t in enumerate((1, 0, 3))],
+            )
+            params = collect.parse_query_params({"preset": ["all"]})
+            for _ in range(2):
+                collect.run_collect(root=root, out=out, verbose=False, use_cache=True)
+                speed = collect.query_overview(out / collect.DB_FILENAME, params)["speed"]
+                self.assertEqual(speed["ttft_samples"], 2)
+                self.assertEqual(speed["ttft_p50_s"], 2.0)
+                self.assertAlmostEqual(speed["ttft_p90_s"], 2.8)
+
     def test_sqlite_v2_schema_three_artifact_parity_pass3_disambiguation_and_no_shadowing(self) -> None:
         import collector
         import collector.query_conversations
@@ -30,7 +52,7 @@ class AuditSchemaAndCacheRegressionTests(unittest.TestCase):
         self.assertIsInstance(collector.query_conversations, types.ModuleType)
         self.assertTrue(callable(collect.query_overview))
         self.assertTrue(callable(collect.query_conversations))
-        self.assertEqual(collect.DB_SCHEMA_VERSION, 3)
+        self.assertEqual(collect.DB_SCHEMA_VERSION, 4)
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -128,7 +150,8 @@ class AuditSchemaAndCacheRegressionTests(unittest.TestCase):
                 self.assertEqual(oob_recs, [(100,)])
 
                 meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-                self.assertEqual(meta["schema_version"], "3")
+                self.assertEqual(meta["schema_version"], "4")
+                self.assertEqual(conn.execute("SELECT MAX(ttft_s) FROM records").fetchone()[0], 1.0)
                 self.assertGreaterEqual(int(meta["last_sync_ms"]), 0)
                 self.assertEqual(int(meta["total_records"]), stats["records"])
 

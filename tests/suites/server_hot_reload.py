@@ -219,3 +219,42 @@ class ServerHotReloadTests(ServerHttpBase):
         self.assertEqual(st1, 200)
         self.assertNotEqual(h1.get("etag"), etag0)
         self.assertEqual(json.loads(raw1.decode("utf-8"))["last_sync_ms"], 23)
+
+    def test_runtime_hot_reload_clears_api_cache_outside_module_rwlock(self) -> None:
+        """CollectRuntime.get_run_collect must call API_RESPONSE_CACHE.clear() after releasing MODULE_RWLOCK.write()."""
+        from server_core import runtime as sruntime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_collect = Path(tmp) / "collect.py"
+            fake_collect.write_text("def run_collect(**kw):\n    return {'v': 1}\n", encoding="utf-8")
+            initial_mod = mock.MagicMock()
+            rt = sruntime.CollectRuntime(
+                base_dir=Path(tmp),
+                collect_path=fake_collect,
+                initial_module=initial_mod,
+            )
+            rt.collect_stat_sig = None
+
+            lock_states: list[tuple[bool, int | None]] = []
+            orig_clear = sruntime.API_RESPONSE_CACHE.clear
+
+            def spy_clear() -> None:
+                lock_states.append((sruntime.MODULE_RWLOCK._writer_active, sruntime.MODULE_RWLOCK._writer_thread))
+                # Another thread can acquire the read lock while cache clear runs (no lock nesting).
+                reader_ok = threading.Event()
+
+                def _probe_reader() -> None:
+                    with sruntime.MODULE_RWLOCK.read():
+                        reader_ok.set()
+
+                t = threading.Thread(target=_probe_reader)
+                t.start()
+                t.join(timeout=2.0)
+                self.assertTrue(reader_ok.is_set(), "MODULE_RWLOCK must not be write-locked during cache clear")
+                orig_clear()
+
+            with mock.patch.object(sruntime.API_RESPONSE_CACHE, "clear", side_effect=spy_clear):
+                with rt.sync_lock:
+                    fn = rt.get_run_collect()
+            self.assertEqual(fn()["v"], 1)
+            self.assertEqual(lock_states, [(False, None)])

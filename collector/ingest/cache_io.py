@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from collector.core.constants import CACHE_SCHEMA_VERSION, DB_FILENAME
+from collector.core.constants import CACHE_DB_FILENAME, CACHE_SCHEMA_VERSION, DB_FILENAME
 from collector.core.records import log_stderr
 from collector.core.sqlite_io import is_dashboard_sqlite_fresh, replace_file_with_retry
 from collector.ingest.cache_codec import LoadedCacheDoc
@@ -75,15 +76,15 @@ def load_collect_cache_doc(
     cache_path: Path,
     root_dir: Path,
     is_default_root: bool,
+    *,
+    sqlite_loader: Callable[[Path, Path, bool], LoadedCacheDoc] | None = None,
 ) -> LoadedCacheDoc:
     """Load full versioned incremental cache document from SQLite store or legacy JSON."""
     empty = LoadedCacheDoc({}, None, None, None, None, False)
-    if cache_path.suffix == ".sqlite" or (not cache_path.is_file() and (cache_path.parent / ".collect_cache.sqlite").is_file()):
-        from collector.storage.cache_store import load_sqlite_cache_as_doc
-
-        target = cache_path if cache_path.suffix == ".sqlite" else (cache_path.parent / ".collect_cache.sqlite")
-        return load_sqlite_cache_as_doc(target, root_dir, is_default_root)
-    if not cache_path.is_file():
+    sqlite_target = cache_path if cache_path.suffix == ".sqlite" else (cache_path.parent / CACHE_DB_FILENAME)
+    if sqlite_loader is not None and (cache_path.suffix == ".sqlite" or sqlite_target.is_file()):
+        return sqlite_loader(sqlite_target, root_dir, is_default_root)
+    if cache_path.suffix == ".sqlite" or not cache_path.is_file():
         return empty
     try:
         raw = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -116,9 +117,13 @@ def load_collect_cache(
     cache_path: Path,
     root_dir: Path,
     is_default_root: bool,
+    *,
+    sqlite_loader: Callable[[Path, Path, bool], LoadedCacheDoc] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Load versioned incremental cache entries if valid for current root & schema."""
-    return load_collect_cache_doc(cache_path, root_dir, is_default_root).entries
+    return load_collect_cache_doc(
+        cache_path, root_dir, is_default_root, sqlite_loader=sqlite_loader
+    ).entries
 
 
 def save_collect_cache(

@@ -128,9 +128,28 @@
     if (target) target.focus();
   }
 
+  function normalizePageSize(val) {
+    var opts = App.PAGE_SIZE_OPTIONS || [10, 20, 50, 100];
+    var n = Math.floor(Number(val));
+    for (var i = 0; i < opts.length; i++) {
+      if (opts[i] === n) return n;
+    }
+    return App.PAGE_SIZE || 10;
+  }
+
+  function readSavedPageSize() {
+    try {
+      var raw = localStorage.getItem(App.PAGE_SIZE_STORAGE_KEY);
+      if (raw !== null && raw !== '') return normalizePageSize(raw);
+    } catch (e) {}
+    return App.PAGE_SIZE || 10;
+  }
+
   App.cssEscape = cssEscape;
   App.numCell = numCell;
   App.modelChipHtml = modelChipHtml;
   App.renderPaginationControls = renderPaginationControls;
   App.restorePaginationFocus = restorePaginationFocus;
+  App.normalizePageSize = normalizePageSize;
+  App.readSavedPageSize = readSavedPageSize;
 })(typeof window !== 'undefined' ? window : globalThis);

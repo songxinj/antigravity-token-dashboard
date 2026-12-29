@@ -1,0 +1,19 @@
+<!-- 顶栏剩余额度，点击展开重置时间与模型详情 -->
+<div class="quota-strip" id="quotaStrip">
+  <button type="button" class="quota-trigger" id="quotaCollapseBtn" aria-expanded="false" aria-controls="quotaBody" aria-haspopup="dialog" data-ui-tip="查看账户额度详情">
+    <span class="quota-summary-pills tabular-nums" id="quotaSummaryPills"></span>
+    <svg class="quota-chevron" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  </button>
+  <section class="quota-popover glass-popover" id="quotaBody" role="dialog" aria-label="账户额度详情" hidden>
+    <header class="quota-pop-head">
+      <div class="quota-pop-title-wrap">
+        <h2 class="quota-strip-title">账户额度</h2>
+        <span class="quota-status-pill" id="quotaStatusNote">全局 · 不受筛选影响</span>
+      </div>
+      <span class="quota-updated-at tabular-nums" id="quotaUpdatedAt">等待刷新</span>
+    </header>
+    <div class="quota-groups tabular-nums" id="quotaGroups"></div>
+  </section>
+</div>

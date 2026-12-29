@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from collector.queries.filters import _js_round
+from collector.queries.filters import _calc_percentile, _js_round
 from collector.queries.intraday_timelines import (
     _build_rolling_24h_timeline,
     _build_today_timeline,
@@ -52,68 +52,64 @@ def _build_daily_timeline_keys(
     return sorted(daily_map.keys()) if span > 730 else _enumerate_natural_days(min_hit_day, span)
 
 
+def _append_sparkline_slot(cols: dict[str, list[Any]], sl: list[Any] | None) -> None:
+    if sl is None:
+        for k in ("total", "input", "cache_read", "output", "requests", "convs"):
+            cols[k].append(0)
+        cols["cache_rate"].append(None)
+        cols["avg_per_req"].append(None)
+        return
+    s_inp, s_cch, s_out, s_tot, s_req, s_roots = sl
+    denom = s_inp + s_cch
+    cols["total"].append(s_tot)
+    cols["input"].append(s_inp)
+    cols["cache_read"].append(s_cch)
+    cols["output"].append(s_out)
+    cols["requests"].append(s_req)
+    cols["convs"].append(s_roots if isinstance(s_roots, int) else len(s_roots))
+    cols["cache_rate"].append(round((s_cch / denom) * 100.0, 1) if denom > 0 else None)
+    cols["avg_per_req"].append(_js_round(s_tot / s_req) if s_req > 0 else None)
+
+
+def _bucket_median(vals: list[float] | None) -> float | None:
+    if not vals:
+        return None
+    vals.sort()
+    return _calc_percentile(vals, 0.5)
+
+
 def _build_sparklines(
     intraday: dict[str, Any] | None,
     req_count: int,
     daily_keys: list[str],
     daily_map: dict[str, list[Any]],
+    daily_speed_map: dict[str, list[float]] | None = None,
+    daily_ttft_map: dict[str, list[float]] | None = None,
 ) -> dict[str, Any]:
-    labels: list[str] = []
-    tooltip_labels: list[str] = []
-    total: list[int] = []
-    requests: list[int] = []
-    convs: list[int] = []
-    cache_rate: list[float | None] = []
-    inp_arr: list[int] = []
-    cch_arr: list[int] = []
-    out_arr: list[int] = []
-    avg_arr: list[int | None] = []
-
-    def _push_slot(sl: list[Any] | None) -> None:
-        if sl is None:
-            total.append(0)
-            inp_arr.append(0)
-            cch_arr.append(0)
-            out_arr.append(0)
-            requests.append(0)
-            convs.append(0)
-            cache_rate.append(None)
-            avg_arr.append(None)
-            return
-        s_inp, s_cch, s_out, s_tot, s_req, s_roots = sl
-        denom = s_inp + s_cch
-        total.append(s_tot)
-        inp_arr.append(s_inp)
-        cch_arr.append(s_cch)
-        out_arr.append(s_out)
-        requests.append(s_req)
-        convs.append(s_roots if isinstance(s_roots, int) else len(s_roots))
-        cache_rate.append(round((s_cch / denom) * 100.0, 1) if denom > 0 else None)
-        avg_arr.append(_js_round(s_tot / s_req) if s_req > 0 else None)
-
-    if intraday is not None and req_count > 0:
-        labels = list(intraday["labels"])
-        tooltip_labels = list(intraday["tooltip_labels"])
-        for sl in intraday["slots"]:
-            _push_slot(sl)
-    elif intraday is None and daily_keys:
-        labels = list(daily_keys)
-        tooltip_labels = list(daily_keys)
-        for dk in daily_keys:
-            _push_slot(daily_map.get(dk))
-
-    return {
-        "labels": labels,
-        "tooltip_labels": tooltip_labels,
-        "total": total,
-        "requests": requests,
-        "convs": convs,
-        "cache_rate": cache_rate,
-        "input": inp_arr,
-        "cache_read": cch_arr,
-        "output": out_arr,
-        "avg_per_req": avg_arr,
+    cols: dict[str, list[Any]] = {
+        "labels": [], "tooltip_labels": [], "total": [], "requests": [], "convs": [],
+        "cache_rate": [], "input": [], "cache_read": [], "output": [], "avg_per_req": [],
+        "speed": [], "ttft": [],
     }
+    if intraday is not None and req_count > 0:
+        cols["labels"] = list(intraday["labels"])
+        cols["tooltip_labels"] = list(intraday["tooltip_labels"])
+        spd_buckets = intraday.get("speeds") or []
+        ttft_buckets = intraday.get("ttfts") or []
+        for idx, sl in enumerate(intraday["slots"]):
+            _append_sparkline_slot(cols, sl)
+            cols["speed"].append(_bucket_median(spd_buckets[idx]) if idx < len(spd_buckets) else None)
+            cols["ttft"].append(_bucket_median(ttft_buckets[idx]) if idx < len(ttft_buckets) else None)
+    elif intraday is None and daily_keys:
+        cols["labels"] = list(daily_keys)
+        cols["tooltip_labels"] = list(daily_keys)
+        sp_map = daily_speed_map or {}
+        tf_map = daily_ttft_map or {}
+        for dk in daily_keys:
+            _append_sparkline_slot(cols, daily_map.get(dk))
+            cols["speed"].append(_bucket_median(sp_map.get(dk)))
+            cols["ttft"].append(_bucket_median(tf_map.get(dk)))
+    return cols
 
 
 def _build_intraday_token_trend(
@@ -175,6 +171,27 @@ def _aggregate_weekly_token_map(daily_map: dict[str, list[Any]]) -> dict[str, li
     return week_map
 
 
+def _fill_multiday_token_series(
+    keys: list[str],
+    series_map: dict[str, list[Any]],
+    *,
+    cross_year: bool,
+    suffix: str,
+) -> tuple[list[str], list[int], list[int], list[int], list[int]]:
+    labels, inp_arr, cch_arr, out_arr, cum_arr = [], [], [], [], []
+    running = 0
+    for k in keys:
+        vals = series_map.get(k)
+        di, dc, do = (vals[0], vals[1], vals[2]) if vals else (0, 0, 0)
+        labels.append((k if cross_year else k[5:]) + suffix)
+        inp_arr.append(di)
+        cch_arr.append(dc)
+        out_arr.append(do)
+        running += di + dc + do
+        cum_arr.append(running)
+    return labels, inp_arr, cch_arr, out_arr, cum_arr
+
+
 def _build_token_trend(
     intraday: dict[str, Any] | None,
     req_count: int,
@@ -202,30 +219,16 @@ def _build_token_trend(
             mode, step_min = "weekly", 10080
             sub = f"跨度 {span_days} 天，自动按自然周聚合"
             cum_sub = f"跨度 {span_days} 天，按自然周累计 Token 曲线"
-            week_map = _aggregate_weekly_token_map(daily_map)
-            running = 0
-            for wk in _build_week_keys(axis_start, axis_end):
-                wv = week_map.get(wk)
-                wi, wc, wo = (wv[0], wv[1], wv[2]) if wv else (0, 0, 0)
-                labels.append((wk if cross_year else wk[5:]) + " 周")
-                inp_arr.append(wi)
-                cch_arr.append(wc)
-                out_arr.append(wo)
-                running += wi + wc + wo
-                cum_arr.append(running)
+            labels, inp_arr, cch_arr, out_arr, cum_arr = _fill_multiday_token_series(
+                _build_week_keys(axis_start, axis_end), _aggregate_weekly_token_map(daily_map),
+                cross_year=cross_year, suffix=" 周",
+            )
         else:
             sub = f"按本地自然日堆叠展示输入、缓存读取与输出（共 {len(daily_keys)} 天）"
             cum_sub = f"按本地自然日累计 Token 曲线（共 {len(daily_keys)} 天）"
-            running = 0
-            for dk in daily_keys:
-                dv = daily_map.get(dk)
-                di, dc, do = (dv[0], dv[1], dv[2]) if dv else (0, 0, 0)
-                labels.append(dk if cross_year else dk[5:])
-                inp_arr.append(di)
-                cch_arr.append(dc)
-                out_arr.append(do)
-                running += di + dc + do
-                cum_arr.append(running)
+            labels, inp_arr, cch_arr, out_arr, cum_arr = _fill_multiday_token_series(
+                daily_keys, daily_map, cross_year=cross_year, suffix="",
+            )
 
     return {
         "mode": mode, "step_min": step_min, "subtitle": sub, "cum_subtitle": cum_sub,

@@ -41,8 +41,13 @@
     return d.compact + unitSuffix + (d.same ? '' : ' (' + d.full + ')');
   }
 
-  function formatTooltipValue(val, rawFormatOpt, unit, tooltipFormatOpt) {
+  function formatTooltipValue(val, rawFormatOpt, unit, tooltipFormatOpt, dualCount) {
     var unitSuffix = unit ? (' ' + String(unit)) : '';
+    if (dualCount === true) return formatCountDual(val, unitSuffix);
+    if (dualCount === false) {
+      var explicitFn = typeof tooltipFormatOpt === 'function' ? tooltipFormatOpt : (typeof rawFormatOpt === 'function' ? rawFormatOpt : fmt);
+      return String(explicitFn(val)) + unitSuffix;
+    }
     if (typeof tooltipFormatOpt === 'function') {
       return isCountTooltipFormatter(tooltipFormatOpt)
         ? formatCountDual(val, unitSuffix)

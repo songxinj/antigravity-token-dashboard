@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from collector.core.constants import TOKEN_FIELDS
+from collector.core.constants import MAX_TRANSCRIPT_STEP_GAP, TOKEN_FIELDS
 from collector.core.records import safe_nonneg_int
 from collector.ingest.titles import slice_first_user_content
 from collector.ingest.transcript_scan import _is_real_transcript_compaction
@@ -46,6 +46,24 @@ def _extract_tool_names(tool_calls: Any) -> tuple[int, tuple[str, ...]]:
     return len(tool_calls), tuple(names)
 
 
+def _extract_user_input_meta(
+    entry: dict[str, Any],
+    *,
+    capture_first_user: bool,
+    clean_len_out: list[int] | None,
+) -> tuple[str | None, str]:
+    content = entry.get("content")
+    if not isinstance(content, str):
+        return None, ""
+    first_user: str | None = None
+    if capture_first_user and content.strip():
+        first_user, clen = slice_first_user_content(content)
+        if clean_len_out is not None:
+            clean_len_out.append(clen)
+    content_hash = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return first_user, content_hash
+
+
 def _parse_lite_transcript_entry(
     raw_line: str,
     *,
@@ -64,36 +82,25 @@ def _parse_lite_transcript_entry(
 
     raw_type = entry.get("type")
     entry_type = str(raw_type) if isinstance(raw_type, str) else ""
-    first_user: str | None = None
-    content_hash = ""
-
-    if entry_type == "USER_INPUT" and isinstance(entry.get("content"), str):
-        content = entry["content"]
-        if capture_first_user and content.strip():
-            first_user, clen = slice_first_user_content(content)
-            if clean_len_out is not None:
-                clean_len_out.append(clen)
-        content_hash = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:16]
-
+    first_user, content_hash = (
+        _extract_user_input_meta(entry, capture_first_user=capture_first_user, clean_len_out=clean_len_out)
+        if entry_type == "USER_INPUT" else (None, "")
+    )
     step_raw = entry.get("step_index")
-    step_index = step_raw if isinstance(step_raw, int) and not isinstance(step_raw, bool) else None
+    step_index = step_raw if (isinstance(step_raw, int) and not isinstance(step_raw, bool) and step_raw >= 0) else None
     created_at = str(entry.get("created_at") or "").strip()
     ts_dt = parse_datetime_utc(created_at) if created_at else None
 
     is_real_comp = _is_real_transcript_compaction(entry) if entry_type == "CHECKPOINT" else False
-    inp = safe_nonneg_int(entry.get("input_tokens"))
-    cch = safe_nonneg_int(entry.get("cache_read_tokens"))
-    out = safe_nonneg_int(entry.get("output_tokens"))
-    has_tok = (
-        entry_type in ("PLANNER_RESPONSE", "CHECKPOINT")
-        and any(entry.get(k) is not None for k in TOKEN_FIELDS)
-        and (inp + cch + out) > 0
+    inp, cch, out = (
+        safe_nonneg_int(entry.get("input_tokens")),
+        safe_nonneg_int(entry.get("cache_read_tokens")),
+        safe_nonneg_int(entry.get("output_tokens")),
     )
-
+    has_tok = entry_type in ("PLANNER_RESPONSE", "CHECKPOINT") and any(entry.get(k) is not None for k in TOKEN_FIELDS) and (inp + cch + out) > 0
     raw_model = entry.get("model")
     model_str = raw_model.strip() if isinstance(raw_model, str) else ""
     num_tools, tool_names = _extract_tool_names(entry.get("tool_calls"))
-
     return (
         _LiteTranscriptEntry(
             entry_type, step_index, created_at, ts_dt, model_str,
@@ -138,6 +145,23 @@ class _GlobalTranscriptDedup:
         return True
 
 
+def _is_rewind_on_new_step(
+    step_index: int,
+    entry_ts: float | None,
+    last_step: int | None,
+    last_ts: float | None,
+) -> bool:
+    if last_step is None or step_index >= last_step:
+        return False
+    if entry_ts is not None and last_ts is not None:
+        if entry_ts < last_ts:
+            return False
+        # Tolerate same-timestamp out-of-order flushes across adjacent tool/planner steps.
+        if entry_ts == last_ts and (last_step - step_index) <= MAX_TRANSCRIPT_STEP_GAP:
+            return False
+    return True
+
+
 def _place_in_segments(
     segments: list[dict[int, _LiteTranscriptEntry]],
     last_state: list[Any],  # [last_step_in_seg: int | None, last_ts_in_seg: float | None]
@@ -151,12 +175,7 @@ def _place_in_segments(
     last_step, last_ts = last_state[0], last_state[1]
 
     if existing is None:
-        is_rewind = (
-            last_step is not None
-            and step_index < last_step
-            and not (entry_ts is not None and last_ts is not None and entry_ts < last_ts)
-        )
-        if is_rewind:
+        if _is_rewind_on_new_step(step_index, entry_ts, last_step, last_ts):
             segments.append({step_index: lite})
             last_state[0], last_state[1] = step_index, entry_ts
             return
@@ -167,26 +186,17 @@ def _place_in_segments(
                 last_state[1] = entry_ts
         return
 
-    can_upgrade_in_place = (
-        existing.entry_type == lite.entry_type
-        and existing.entry_type != "USER_INPUT"
-        and not existing.has_tokens
-        and lite.has_tokens
-    )
-    if can_upgrade_in_place:
+    if existing.entry_type == lite.entry_type and existing.entry_type != "USER_INPUT" and not existing.has_tokens and lite.has_tokens:
         cur_seg[step_index] = lite
         if entry_ts is not None and (last_ts is None or entry_ts >= last_ts):
             last_state[1] = entry_ts
         return
 
-    needs_new_segment = (
-        existing.entry_type == "USER_INPUT"
-        or lite.entry_type == "USER_INPUT"
-        or existing.has_tokens
-        or lite.has_tokens
+    if (
+        existing.entry_type == "USER_INPUT" or lite.entry_type == "USER_INPUT"
+        or existing.has_tokens or lite.has_tokens
         or (lite.entry_type == "CHECKPOINT" and lite.is_real_compaction)
-    )
-    if needs_new_segment:
+    ):
         segments.append({step_index: lite})
         last_state[0], last_state[1] = step_index, entry_ts
 

@@ -86,7 +86,7 @@ def finalize_payload_with_tree(
     for conv_idx, (conv_obj, raw_records) in enumerate(collected_convs):
         conversations.append(conv_obj)
         for seq_in_conv, rec in enumerate(raw_records):
-            sort_items.append((rec.ts, conv_idx, seq_in_conv, [rec.ts, conv_idx, model_index[rec.model], rec.inp, rec.cache_read, rec.out, rec.dur_s, rec.kind]))
+            sort_items.append((rec.ts, conv_idx, seq_in_conv, [rec.ts, conv_idx, model_index[rec.model], rec.inp, rec.cache_read, rec.out, rec.dur_s, rec.kind, rec.ttft_s]))
         cid = str(conv_obj.get("id") or "")
         for seq_tc, tc in enumerate(tools_map.get(cid, ())):
             tool_sort_items.append((tc.ts, conv_idx, seq_tc, [tc.ts, conv_idx, model_index[tc.model], tool_index[tc.tool], tc.dur_s, tc.status, tc.inp, tc.cache_read, tc.out]))

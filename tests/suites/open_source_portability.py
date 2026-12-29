@@ -25,7 +25,7 @@ from collector.db import DB_FILENAME
 from collector.queries import conversations as qconvs
 from collector.queries import params as qparams
 from collector.queries import time_math as qtime
-from collector.query import export_conversations_csv, parse_query_params, query_conversations, query_overview
+from collector.query import parse_query_params, query_conversations, query_overview
 from server_core import request_guards as rguards
 from server_core import win_terminal as wt
 from server_core.pricing import fetchers as pfetchers
@@ -146,7 +146,7 @@ class OpenSourcePortabilityTests(unittest.TestCase):
                 )
 
     def test_sqlite_pre_3_35_non_materialized_cte_parity(self) -> None:
-        """Search, main_model sort, and CSV export work identically when SQLite < 3.35 lacks MATERIALIZED."""
+        """Search and main_model sort work identically when SQLite < 3.35 lacks MATERIALIZED."""
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / DB_FILENAME
             payload, now_ts = build_rich_payload()
@@ -157,14 +157,11 @@ class OpenSourcePortabilityTests(unittest.TestCase):
             )
             with mock.patch.object(qconvs, "_MATERIALIZED_HINT", ""):
                 res_legacy = query_conversations(db_path, params)
-                csv_legacy, _ = export_conversations_csv(db_path, params)
             with mock.patch.object(qconvs, "_MATERIALIZED_HINT", "MATERIALIZED "):
                 res_modern = query_conversations(db_path, params)
-                csv_modern, _ = export_conversations_csv(db_path, params)
 
             self.assertGreater(res_legacy["total"], 0)
             self.assertEqual(res_legacy, res_modern)
-            self.assertEqual(csv_legacy, csv_modern)
 
     def test_iana_timezone_alias_and_partial_os_tzdb_browser_fallback(self) -> None:
         """Modern browser IANA names (e.g. Europe/Kyiv or newer zones) never 400 when tz_offset is supplied."""
@@ -281,13 +278,16 @@ class OpenSourcePortabilityTests(unittest.TestCase):
             self.assertIsNone(wt.inspect_console_window())
             self.assertFalse(wt.set_window_visibility(0x1234, wt.SW_HIDE))
 
-        # refresh.sh probe returns distinct sentinel 10 (never 1) for valid free port so shell/TMP errors (rc=1) abort
+        # refresh.sh delegates to server_core.launcher_probe which returns sentinel 10 (never 1) for free port
         sh_text = (ROOT_DIR / "refresh.sh").read_text("ascii")
-        probe_src = sh_text.split("<<'PY' >/dev/null 2>&1\n", 1)[1].split("\nPY\n", 1)[0]
+        self.assertIn("-B -m server_core.launcher_probe", sh_text)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tmp_sock:
             tmp_sock.bind(("127.0.0.1", 0))
             free_port_str = str(tmp_sock.getsockname()[1])
-        rc_free = subprocess.run([sys.executable, "-B", "-c", probe_src, free_port_str], timeout=5).returncode
+        rc_free = subprocess.run(
+            [sys.executable, "-B", "-m", "server_core.launcher_probe", free_port_str],
+            cwd=str(ROOT_DIR), timeout=5,
+        ).returncode
         self.assertEqual(rc_free, 10)
         self.assertIn('[ "$PROBE_ERR" -ne 10 ]', sh_text)
 

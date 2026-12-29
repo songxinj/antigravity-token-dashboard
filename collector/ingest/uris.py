@@ -83,6 +83,8 @@ def parse_workspace(raw_uris: str | None) -> tuple[str, str]:
     is_win_root = len(unquoted) == 3 and unquoted[1:] == ":/"
     if len(unquoted) > 1 and not is_win_root:
         unquoted = unquoted.rstrip("/")
+    if not unquoted:
+        return NO_WORKSPACE_LABEL, ""
 
     if unquoted == "/":
         label = "/"

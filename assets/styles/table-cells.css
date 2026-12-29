@@ -210,7 +210,8 @@ html[data-theme="dark"] .badge-subcount {
   white-space: nowrap;
 }
 
-.cell-speed {
+.cell-speed,
+.cell-ttft {
   color: var(--text-2);
 }
 

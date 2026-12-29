@@ -204,11 +204,7 @@
     return (hasLeft || hasRight) ? parsed : null;
   }
 
-  App.VALID_URL_PRESETS = VALID_PRESETS;
-  App.validateIsoDate = validateIsoDate;
   App.canUseHistoryApi = canUseHistoryApi;
-  App.getActiveSearchQuery = getActiveSearchQuery;
-  App.getActiveDrawerTarget = getActiveDrawerTarget;
   App.serializeStateToQuery = serializeStateToQuery;
   App.parseUrlStateFromSearch = parseUrlStateFromSearch;
 })(typeof window !== 'undefined' ? window : globalThis);

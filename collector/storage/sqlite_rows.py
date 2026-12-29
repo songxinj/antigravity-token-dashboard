@@ -24,7 +24,7 @@ class DbPreparedData(NamedTuple):
     model_rows: list[tuple[int, str, str, int, int]]
     workspace_rows: list[tuple[str, str, str, int, int, int]]
     conv_rows: list[tuple[Any, ...]]
-    record_rows: list[tuple[int, int, int, int, int, str, int, int, int, float, int]]
+    record_rows: list[tuple[int, int, int, int, int, str, int, int, int, float, int, float]]
     tool_rows: list[tuple[int, str, str, int, int, float]] = ()  # type: ignore[assignment]
     tool_call_rows: list[tuple[int, int, int, int, int, str, int, float, int, int, int, int]] = ()  # type: ignore[assignment]
 
@@ -122,7 +122,7 @@ def _parse_slow_tool_call(
     try:
         ts_f = float(tc[0])
         c_idx, m_idx, t_idx, status_val = int(tc[1]), int(tc[2]), int(tc[3]), int(tc[5])
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not is_valid_record_ts(ts_f, max_ts=valid_upper):
         return None
@@ -159,7 +159,11 @@ def _aggregate_tool_calls(
             if t0 < min_valid_ts or t0 > valid_upper or not (0 <= rc < n_convs and 0 <= rm < n_models and 0 <= rt < n_tools):
                 continue
             ts_i, c_idx, m_idx, t_idx = t0, rc, rm, rt
-            dur_v = (float(vd) if vd > 0 else 0.0) if type(vd) is int else (vd if (isfinite(vd) and vd > 0.0) else 0.0)
+            dur_v = (
+                (float(vd) if 0 < vd <= max_int64 else _sanitize_duration(vd))
+                if type(vd) is int
+                else (vd if (isfinite(vd) and vd > 0.0) else 0.0)
+            )
             st_code = rs if 0 <= rs <= 3 else 3
             tc_inp = tc[6] if 0 <= tc[6] <= max_int64 else _safe_sqlite_int(tc[6])
             tc_cch = tc[7] if 0 <= tc[7] <= max_int64 else _safe_sqlite_int(tc[7])

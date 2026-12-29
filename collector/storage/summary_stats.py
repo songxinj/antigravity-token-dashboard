@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import sqlite3
 import sys
 from pathlib import Path
@@ -17,23 +16,11 @@ from collector.core.constants import (
     REC_OUT,
     UNKNOWN_MODEL,
 )
+from collector.core.math_utils import percentile_linear
 from collector.core.records import ModelTotals, safe_print
 from collector.core.sqlite_io import close_sqlite_quietly, connect_dashboard_ro_with_retry
 
 _UNKNOWN_MODEL_SET = frozenset({UNKNOWN_MODEL, LEGACY_UNRECORDED_MODEL, "unknown"})
-
-
-def percentile_linear(sorted_values: list[float], p: float) -> float:
-    """Compute percentile with linear interpolation on a sorted list."""
-    if not sorted_values:
-        return 0.0
-    if len(sorted_values) == 1:
-        return sorted_values[0]
-    pos = (len(sorted_values) - 1) * p
-    low, high = math.floor(pos), math.ceil(pos)
-    if low == high:
-        return sorted_values[low]
-    return sorted_values[low] * (high - pos) + sorted_values[high] * (pos - low)
 
 
 def _format_summary_dict(

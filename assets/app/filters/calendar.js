@@ -4,6 +4,14 @@
   var App = global.AgyApp = global.AgyApp || {};
   var dom = App.dom;
   var state = App.state;
+  var MIN_CAL_YEAR = 1970;
+  var MAX_CAL_YEAR = 2100;
+  var MIN_CAL_DECADE = Math.floor(MIN_CAL_YEAR / 12) * 12;
+  var MAX_CAL_DECADE = Math.floor(MAX_CAL_YEAR / 12) * 12;
+
+  function clampCalYear(y) {
+    return Math.max(MIN_CAL_YEAR, Math.min(MAX_CAL_YEAR, y));
+  }
 
   function initCalendarViewForSide(side) {
     var targetStr = side === 'start' ? state.startDate : state.endDate;
@@ -55,7 +63,9 @@
     yearGrid.className = 'cal-year-grid';
     for (var yi = 0; yi < 12; yi++) {
       var yr = state.cal.ymDecadeStart + yi;
-      yearGrid.appendChild(makeCalButton('cal-ym-btn' + (yr === vy ? ' active' : ''), String(yr), { 'data-cal-year': String(yr) }));
+      var yrBtn = makeCalButton('cal-ym-btn' + (yr === vy ? ' active' : ''), String(yr), { 'data-cal-year': String(yr) });
+      if (yr < MIN_CAL_YEAR || yr > MAX_CAL_YEAR) yrBtn.disabled = true;
+      yearGrid.appendChild(yrBtn);
     }
     var monthGrid = document.createElement('div');
     monthGrid.className = 'cal-month-grid';
@@ -89,6 +99,8 @@
     if (state.cal.kbdDate === dStr) cls.push('is-kbd-focus');
 
     var dBtn = makeCalButton(cls.join(' '), String(cellDate.getDate()), { 'data-cal-date': dStr });
+    var cellYear = cellDate.getFullYear();
+    if (cellYear < MIN_CAL_YEAR || cellYear > MAX_CAL_YEAR) dBtn.disabled = true;
     dBtn.title = dStr + (isToday ? '（今天）' : '') + (isOutData ? '（超出当前数据日期范围，仍可选）' : '');
     if (isStart || isEnd) dBtn.setAttribute('aria-pressed', 'true');
     return dBtn;
@@ -140,12 +152,22 @@
 
   function shiftCalendarView(deltaMonths) {
     if (state.cal.mode === 'ym') {
-      state.cal.ymDecadeStart += deltaMonths > 0 ? 12 : -12;
+      var nextDecade = state.cal.ymDecadeStart + (deltaMonths > 0 ? 12 : -12);
+      state.cal.ymDecadeStart = Math.max(MIN_CAL_DECADE, Math.min(MAX_CAL_DECADE, nextDecade));
       return;
     }
     var dt = App.noonDate(state.cal.viewYear, state.cal.viewMonth + deltaMonths, 1);
-    state.cal.viewYear = dt.getFullYear();
-    state.cal.viewMonth = dt.getMonth();
+    var nextY = dt.getFullYear();
+    if (nextY < MIN_CAL_YEAR) {
+      state.cal.viewYear = MIN_CAL_YEAR;
+      state.cal.viewMonth = 0;
+    } else if (nextY > MAX_CAL_YEAR) {
+      state.cal.viewYear = MAX_CAL_YEAR;
+      state.cal.viewMonth = 11;
+    } else {
+      state.cal.viewYear = nextY;
+      state.cal.viewMonth = dt.getMonth();
+    }
     state.cal.ymDecadeStart = Math.floor(state.cal.viewYear / 12) * 12;
   }
 
@@ -153,20 +175,21 @@
     var base = state.cal.kbdDate || (side === 'start' ? state.startDate : state.endDate) || App.toLocalDateStr(new Date());
     var p = App.parseDayStr(base);
     var dt = App.noonDate(p.y, p.m - 1, p.d + deltaDays);
+    if (dt.getFullYear() < MIN_CAL_YEAR) dt = App.noonDate(MIN_CAL_YEAR, 0, 1);
+    else if (dt.getFullYear() > MAX_CAL_YEAR) dt = App.noonDate(MAX_CAL_YEAR, 11, 31);
     var nextStr = App.toLocalDateStr(dt);
     state.cal.kbdDate = nextStr;
     state.cal.mode = 'days';
-    state.cal.viewYear = dt.getFullYear();
+    state.cal.viewYear = clampCalYear(dt.getFullYear());
     state.cal.viewMonth = dt.getMonth();
     state.cal.ymDecadeStart = Math.floor(state.cal.viewYear / 12) * 12;
     renderCalendar(side);
     var pop = side === 'start' ? dom.startCalPopover : dom.endCalPopover;
-    var targetBtn = pop.querySelector('.cal-day[data-cal-date="' + nextStr + '"]');
+    var targetBtn = pop ? pop.querySelector('.cal-day[data-cal-date="' + nextStr + '"]') : null;
     if (targetBtn) targetBtn.focus();
   }
 
   App.initCalendarViewForSide = initCalendarViewForSide;
-  App.makeCalButton = makeCalButton;
   App.renderCalendar = renderCalendar;
   App.shiftCalendarView = shiftCalendarView;
   App.moveCalendarKbdDate = moveCalendarKbdDate;

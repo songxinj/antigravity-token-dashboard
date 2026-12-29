@@ -7,7 +7,8 @@ import shutil
 import sqlite3
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from typing import TypeVar
 
@@ -49,6 +50,33 @@ _RO_MAX_DELAY_SEC = 0.5
 _RO_BACKOFF_FACTOR = 1.5
 _DASHBOARD_RO_MAX_DELAY_SEC = 0.4
 _DASHBOARD_RO_BACKOFF_FACTOR = 1.6
+
+
+def rollback_sqlite_quietly(conn: sqlite3.Connection | None) -> None:
+    """Attempt ROLLBACK on an open connection without masking caller errors."""
+    if conn is None:
+        return
+    try:
+        conn.execute("ROLLBACK")
+    except sqlite3.Error:
+        pass
+
+
+@contextmanager
+def sqlite_ro_snapshot(conn: sqlite3.Connection) -> Iterator[sqlite3.Cursor]:
+    """Pin multiple read-only SELECT statements to one consistent MVCC WAL snapshot."""
+    began = False
+    try:
+        conn.execute("BEGIN")
+        began = True
+    except sqlite3.OperationalError as exc:
+        if "within a transaction" not in str(exc).lower():
+            raise
+    try:
+        yield conn.cursor()
+    finally:
+        if began:
+            rollback_sqlite_quietly(conn)
 
 
 def _open_and_probe(
@@ -290,5 +318,7 @@ __all__ = [
     "is_transient_sqlite_error",
     "read_dashboard_meta_quick",
     "replace_file_with_retry",
+    "rollback_sqlite_quietly",
     "run_sqlite_ro_with_retry",
+    "sqlite_ro_snapshot",
 ]

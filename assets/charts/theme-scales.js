@@ -147,17 +147,23 @@
 
   function niceScale(maxVal, targetTicks, integerTicks) {
     var ticksCount = targetTicks || 4;
-    if (!(maxVal > 0)) return { max: 1, ticks: [0, 1] };
+    if (!Number.isFinite(maxVal) || !(maxVal > 0)) return { max: 1, ticks: [0, 1] };
     var step = computeNiceStep(maxVal / ticksCount, integerTicks);
+    if (!Number.isFinite(step) || !(step > 0)) return { max: maxVal, ticks: [0, maxVal] };
     var niceMax = Math.ceil(maxVal / step - 1e-9) * step;
-    if (niceMax <= 0) niceMax = step;
-    // Round to step precision to avoid IEEE-754 artifacts (e.g. 0.30000000000000004)
-    var decimals = Math.min(20, Math.max(0, 1 - Math.floor(Math.log10(step))));
-    niceMax = Number(niceMax.toFixed(decimals));
+    if (!Number.isFinite(niceMax) || !(niceMax > 0)) niceMax = maxVal;
+    var useFixed = step >= 1e-18 && step < 1e20;
+    var decimals = useFixed ? Math.min(20, Math.max(0, 1 - Math.floor(Math.log10(step)))) : 0;
+    if (useFixed) {
+      var roundedMax = Number(niceMax.toFixed(decimals));
+      if (Number.isFinite(roundedMax) && roundedMax > 0) niceMax = roundedMax;
+    }
+    var count = Math.min(20, Math.max(1, Math.round(niceMax / step)));
+    var tickStep = niceMax / count;
     var ticks = [];
-    var count = Math.round(niceMax / step);
     for (var i = 0; i <= count; i++) {
-      ticks.push(Number((i * step).toFixed(decimals)));
+      var tv = i === count ? niceMax : i * tickStep;
+      ticks.push(useFixed ? Number(tv.toFixed(decimals)) : tv);
     }
     return { max: niceMax, ticks: ticks };
   }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from collector.cache import (
     LoadedCacheDoc,
     _build_conv_fingerprint,
@@ -143,12 +145,11 @@ from collector.proto import (
 )
 # Intentionally do NOT re-export `query_overview` / `query_conversations` functions here so
 # `import collector.query_overview` and `import collector.query_conversations` resolve to modules.
+from collector import query as _query_mod
 from collector.query import (
     API_VERSION,
     QueryParamError,
     QueryParams,
-    csv_escape_cell,
-    export_conversations_csv,
     normalize_http_query_params,
     parse_query_params,
     query_conversation_detail,
@@ -186,6 +187,7 @@ from collector.sqlite_utils import (
     interprocess_file_lock,
     is_missing_table_error,
     is_transient_sqlite_error,
+    sqlite_ro_snapshot,
 )
 
 __all__ = [
@@ -232,13 +234,11 @@ __all__ = [
     "configure_stdio",
     "connect_dashboard_ro_with_retry",
     "connect_sqlite_ro_with_retry",
-    "csv_escape_cell",
     "disambiguate_workspace_labels",
     "discover_brain_artifacts",
     "discover_brain_transcripts",
     "discover_conversation_db_candidates",
     "discover_conversation_dbs",
-    "export_conversations_csv",
     "fsync_file",
     "infer_model_ctx_limit",
     "interprocess_file_lock",
@@ -259,6 +259,7 @@ __all__ = [
     "parse_query_params",
     "parse_timestamp_sec",
     "parse_workspace",
+    "percentile_linear",
     "print_summary",
     "proto_nonneg_int",
     "query_conversation_detail",
@@ -268,5 +269,18 @@ __all__ = [
     "run_collect",
     "save_collect_cache",
     "scan_transcript_checkpoints_and_user",
+    "sqlite_ro_snapshot",
     "try_unchanged_fast_path",
 ]
+
+if hasattr(_query_mod, "query_heatmap"):
+    query_heatmap = _query_mod.query_heatmap
+    __all__.append("query_heatmap")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "query_heatmap":
+        fn = getattr(_query_mod, "query_heatmap", None)
+        if fn is not None:
+            return fn
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

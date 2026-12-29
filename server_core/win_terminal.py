@@ -3,13 +3,12 @@
 When Explorer double-clicks `refresh.bat` while only an elevated `WindowsTerminal.exe` is running,
 Windows DCOM `ITerminalHandoff*` fails with `E_NOINTERFACE` across integrity levels and falls back
 to a classic `conhost.exe` (`ConsoleWindowClass`) window running `cmd.exe /c "..."`. This module
-detects that fallback condition via Win32 APIs, hides the legacy console window, and spawns a
-normal-integrity `wt.exe` session (`--wt-child`).
+detects that fallback condition via `win_console_probe`, hides the legacy console window, and
+spawns a normal-integrity `wt.exe` session (`--wt-child`).
 """
 
 from __future__ import annotations
 
-import ctypes
 import ntpath
 import os
 import re
@@ -18,10 +17,23 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, NamedTuple
+from typing import Any
 
-LEGACY_CONSOLE_CLASS = "ConsoleWindowClass"
-PSEUDO_CONSOLE_CLASS = "PseudoConsoleWindow"
+from server_core.win_console_probe import (  # noqa: F401
+    _PROCESS_BASIC_INFORMATION,
+    LEGACY_CONSOLE_CLASS,
+    PSEUDO_CONSOLE_CLASS,
+    ConsoleWindowInfo,
+    _load_win32_apis,
+    _ProcessBasicInformation,
+    _read_nt_process_cmdline,
+    _UnicodeString,
+    _Win32Apis,
+    inspect_console_window_with_loader,
+    is_exe_named as _is_exe_named,
+    set_window_visibility_with_loader,
+)
+
 DEFAULT_TITLE = "Antigravity Token Dashboard"
 DEFAULT_SCRIPT_NAME = "refresh.bat"
 WT_CHILD_FLAG = "--wt-child"
@@ -30,50 +42,21 @@ DEFAULT_TRANSIENT_PAUSE_SEC = 1.5
 SW_HIDE = 0
 SW_SHOW = 5
 
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-_PROCESS_COMMAND_LINE_INFORMATION = 60
-_MAX_CMDLINE_BUFFER_BYTES = 1 << 20
 _FALSY_ENV_VALUES = frozenset({"", "0", "false", "no", "off"})
 _FORBIDDEN_SCRIPT_CHARS = frozenset('\x00\r\n"')
 _UNSAFE_WT_SCRIPT_CHARS = frozenset("&|^<>()%!")
 _CMD_ATTACHED_SWITCH_RE = re.compile(r"^(.*?(?:^|[\\/])cmd(?:\.exe)?)(/.*)$", re.IGNORECASE)
 _CMD_SWITCH_TOKEN_RE = re.compile(r"^/([A-Za-z]+(?::[A-Za-z0-9_+-]+)?)")
-
-
-class ConsoleWindowInfo(NamedTuple):
-    hwnd: int
-    visible: bool
-    class_name: str
-    owner_pid: int
-    host_image: str
-    host_cmdline: str
-
-
-class _Win32Apis(NamedTuple):
-    kernel32: Any
-    user32: Any
-    ntdll: Any
-
-
-class _UnicodeString(ctypes.Structure):
-    _fields_ = [("Length", ctypes.c_ushort), ("MaximumLength", ctypes.c_ushort), ("Buffer", ctypes.c_void_p)]
-
-
-_CACHED_APIS: _Win32Apis | None = None
+_WT_SEMI_ESCAPE_RE = re.compile(r"(\\*)([;])")
 
 
 def _is_truthy_env(value: str | None) -> bool:
     return value is not None and value.strip().lower() not in _FALSY_ENV_VALUES
 
 
-def _is_exe_named(image_path: str, stem: str) -> bool:
-    base = ntpath.basename(image_path).strip().lower()
-    target = stem.lower()
-    return base in (f"{target}.exe", target)
-
-
 def _escape_wt_arg(value: str) -> str:
-    return value.replace(";", r"\;")
+    # Double any backslashes immediately preceding `;` so `\;` does not turn into `\\;` (literal `\` + separator).
+    return _WT_SEMI_ESCAPE_RE.sub(lambda m: m.group(1) * 2 + r"\;", value)
 
 
 def _normalize_cmd_script_arg(clean_script: str) -> str:
@@ -141,113 +124,17 @@ def has_cmd_c_switch(cmdline: str) -> bool:
         rest = after
 
 
-def _load_win32_apis() -> _Win32Apis:
-    global _CACHED_APIS
-    if _CACHED_APIS is not None:
-        return _CACHED_APIS
-    from ctypes import wintypes
-
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    u32 = ctypes.WinDLL("user32", use_last_error=True)
-    ntdll = ctypes.WinDLL("ntdll")
-
-    k32.GetConsoleWindow.argtypes, k32.GetConsoleWindow.restype = [], wintypes.HWND
-    k32.OpenProcess.argtypes, k32.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
-    k32.CloseHandle.argtypes, k32.CloseHandle.restype = [wintypes.HANDLE], wintypes.BOOL
-    k32.QueryFullProcessImageNameW.argtypes, k32.QueryFullProcessImageNameW.restype = (
-        [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL,
-    )
-    u32.IsWindowVisible.argtypes, u32.IsWindowVisible.restype = [wintypes.HWND], wintypes.BOOL
-    u32.GetClassNameW.argtypes, u32.GetClassNameW.restype = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int
-    u32.ShowWindow.argtypes, u32.ShowWindow.restype = [wintypes.HWND, ctypes.c_int], wintypes.BOOL
-    u32.GetWindowThreadProcessId.argtypes, u32.GetWindowThreadProcessId.restype = (
-        [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD,
-    )
-    ntdll.NtQueryInformationProcess.argtypes, ntdll.NtQueryInformationProcess.restype = (
-        [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)], ctypes.c_long,
-    )
-    _CACHED_APIS = _Win32Apis(k32, u32, ntdll)
-    return _CACHED_APIS
-
-
-def _read_nt_process_cmdline(ntdll: Any, handle: Any) -> str:
-    needed = ctypes.c_ulong(0)
-    ntdll.NtQueryInformationProcess(handle, _PROCESS_COMMAND_LINE_INFORMATION, None, 0, ctypes.byref(needed))
-    buf_size = int(needed.value)
-    if buf_size < ctypes.sizeof(_UnicodeString) or buf_size > _MAX_CMDLINE_BUFFER_BYTES:
-        return ""
-    raw = ctypes.create_string_buffer(buf_size)
-    if ntdll.NtQueryInformationProcess(handle, _PROCESS_COMMAND_LINE_INFORMATION, raw, buf_size, ctypes.byref(needed)) != 0:
-        return ""
-    ustr = _UnicodeString.from_buffer(raw)
-    if not ustr.Buffer or ustr.Length == 0 or ustr.Length > buf_size:
-        return ""
-    return ctypes.wstring_at(ustr.Buffer, ustr.Length // 2)
-
-
-def _query_process_image_and_cmdline(apis: _Win32Apis, pid: int) -> tuple[str, str]:
-    if pid <= 0:
-        return "", ""
-    handle = apis.kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        return "", ""
-    try:
-        img_buf = ctypes.create_unicode_buffer(2048)
-        img_len = ctypes.c_ulong(len(img_buf))
-        image = img_buf.value if apis.kernel32.QueryFullProcessImageNameW(handle, 0, img_buf, ctypes.byref(img_len)) else ""
-        return image, _read_nt_process_cmdline(apis.ntdll, handle)
-    finally:
-        apis.kernel32.CloseHandle(handle)
-
-
 def inspect_console_window(
     *, apis: Any = None, ppid_fn: Callable[[], int] = os.getppid, include_pseudo: bool = False,
 ) -> ConsoleWindowInfo | None:
     """Inspect current Win32 console window class, visibility, and root owner process."""
-    try:
-        if apis is None:
-            if sys.platform != "win32":
-                return None
-            apis = _load_win32_apis()
-
-        hwnd = apis.kernel32.GetConsoleWindow()
-        if not hwnd:
-            return None
-        hwnd_int = int(hwnd)
-        visible = bool(apis.user32.IsWindowVisible(hwnd))
-        cls_buf = ctypes.create_unicode_buffer(256)
-        cls_len = apis.user32.GetClassNameW(hwnd, cls_buf, len(cls_buf))
-        class_name = cls_buf.value if cls_len > 0 else ""
-
-        allowed_classes = (LEGACY_CONSOLE_CLASS, PSEUDO_CONSOLE_CLASS) if include_pseudo else (LEGACY_CONSOLE_CLASS,)
-        if not visible or class_name not in allowed_classes:
-            return ConsoleWindowInfo(hwnd_int, visible, class_name, 0, "", "")
-
-        owner_dw = ctypes.c_ulong(0)
-        apis.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner_dw))
-        target_pid = int(owner_dw.value) or ppid_fn()
-        image, cmdline = _query_process_image_and_cmdline(apis, target_pid)
-        if class_name == LEGACY_CONSOLE_CLASS and _is_exe_named(image, "conhost"):
-            fallback_pid = ppid_fn()
-            if fallback_pid > 0 and fallback_pid != target_pid:
-                target_pid = fallback_pid
-                image, cmdline = _query_process_image_and_cmdline(apis, target_pid)
-        return ConsoleWindowInfo(hwnd_int, visible, class_name, target_pid, image, cmdline)
-    except (OSError, AttributeError, ValueError):
-        return None
+    return inspect_console_window_with_loader(
+        apis=apis, ppid_fn=ppid_fn, include_pseudo=include_pseudo, load_apis_fn=_load_win32_apis
+    )
 
 
 def set_window_visibility(hwnd: int, cmd_show: int, *, apis: Any = None) -> bool:
-    if not hwnd:
-        return False
-    try:
-        if apis is None:
-            if sys.platform != "win32":
-                return False
-            apis = _load_win32_apis()
-        return bool(apis.user32.ShowWindow(hwnd, cmd_show))
-    except (OSError, AttributeError, ValueError):
-        return False
+    return set_window_visibility_with_loader(hwnd, cmd_show, apis=apis, load_apis_fn=_load_win32_apis)
 
 
 def _env_blocks_wt(env: Mapping[str, str]) -> bool:
@@ -289,6 +176,28 @@ def should_pause_before_exit(
     return _is_transient_cmd_owner(info, clean_script, allow_pseudo=True)
 
 
+def _spawn_wt_child_process(
+    hwnd: int,
+    wt_cmd: list[str],
+    *,
+    do_show: Callable[[int, int], bool],
+    popen_fn: Callable[..., Any],
+) -> int:
+    hidden = False
+    try:
+        do_show(hwnd, SW_HIDE)
+        hidden = True
+        popen_fn(wt_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        return 0
+    except Exception:
+        if hidden:
+            try:
+                do_show(hwnd, SW_SHOW)
+            except Exception:
+                pass
+        return 1
+
+
 def maybe_relaunch_in_wt(
     script_name: str = DEFAULT_SCRIPT_NAME, *, argv: Sequence[str] | None = None,
     env: Mapping[str, str] | None = None, cwd: str | None = None, platform_name: str | None = None,
@@ -313,31 +222,16 @@ def maybe_relaunch_in_wt(
         return 1
     assert info is not None
     wt_exe = which_fn("wt.exe")
-    if not wt_exe:
+    work_dir = os.getcwd() if cwd is None else cwd
+    if not wt_exe or _is_unc_or_mapped_unc_workdir(work_dir, check_realpath=(cwd is None)):
         return 1
 
-    work_dir = os.getcwd() if cwd is None else cwd
-    if _is_unc_or_mapped_unc_workdir(work_dir, check_realpath=(cwd is None)):
-        return 1
-    do_show = show_window_fn or set_window_visibility
     script_target = _normalize_cmd_script_arg(clean_script)
     wt_cmd = [
         wt_exe, "-d", _escape_wt_arg(work_dir), "--title", _escape_wt_arg(title),
         "cmd.exe", "/c", "call", _escape_wt_arg(script_target), WT_CHILD_FLAG,
     ]
-    hidden = False
-    try:
-        do_show(info.hwnd, SW_HIDE)
-        hidden = True
-        popen_fn(wt_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-    except Exception:
-        if hidden:
-            try:
-                do_show(info.hwnd, SW_SHOW)
-            except Exception:
-                pass
-        return 1
-    return 0
+    return _spawn_wt_child_process(info.hwnd, wt_cmd, do_show=(show_window_fn or set_window_visibility), popen_fn=popen_fn)
 
 
 def main(argv: Sequence[str] | None = None, *, sleep_fn: Callable[[float], None] = time.sleep) -> int:

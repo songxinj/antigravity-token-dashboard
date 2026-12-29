@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import unittest
 
+from tests.suites.collect_audit_ingest_fixes import IngestAuditFixTests
 from tests.suites.collect_audit_proto_db import AuditProtoAndDiscoveryRegressionTests
 from tests.suites.collect_audit_resilience import AuditResilienceAndOfflineModeTests
 from tests.suites.collect_audit_schema_cache import AuditSchemaAndCacheRegressionTests
@@ -30,6 +31,7 @@ __all__ = [
     "DiscoveryAndMetadataHashTests",
     "EndToEndTitlesCacheAndDiscoveryTests",
     "IncrementalStorageAndCacheTests",
+    "IngestAuditFixTests",
     "ModelNormalizationTests",
     "NativeDecodeSafetyTests",
     "ProtobufAndTimestampTests",

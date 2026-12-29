@@ -1,53 +1,33 @@
 /* ==========================================================================
-   输出速度区块与模型速度排行
+   输出速度区块：共享标题/弹层原语 + 双柱 Bento 摘要 + 一体化分析面板 + 模型排行
    ========================================================================== */
-.speed-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 4px;
+.speed-section { display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.speed-section.is-empty {
+  gap: 0;
+  border-radius: var(--radius-lg);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
 }
+.speed-section.is-empty .speed-section-head {
+  padding: 13px 20px;
+  background: var(--panel-wash);
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.speed-section.is-empty .meta-pill { color: var(--muted); opacity: 0.85; }
+.speed-pillars[hidden],
+.speed-workspace[hidden],
+.speed-models-card[hidden] { display: none; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.section-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-.section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+.section-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
 
-.section-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.section-title {
-  margin: 0;
-  font-size: 15.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-/* 一级区块标题：略大的渐变色块，与卡片内 .chart-title 的小色块形成层级 */
-.section-title::before {
-  content: "";
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2.5px;
-  background: var(--accent-grad);
-  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 12px rgba(157, 140, 255, 0.45);
-  margin: 0 10px 0 2px;
-  vertical-align: 1px;
-}
-
-.info-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
+.speed-section-desc { font-size: 12px; color: var(--muted); }
+.info-wrap { position: relative; display: inline-flex; align-items: center; }
 
 .info-btn {
   width: 20px;
@@ -65,14 +45,13 @@
   place-items: center;
   cursor: pointer;
   padding: 0;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }
 
+.speed-help-btn { font-style: normal; font-family: inherit; }
+
 .info-btn:hover,
-.info-wrap.is-open .info-btn {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
+.info-wrap.is-open .info-btn { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 
 .info-popover {
   position: absolute;
@@ -84,84 +63,291 @@
   font-size: 12px;
   line-height: 1.6;
   color: var(--text);
-  z-index: 50;
+  z-index: var(--z-info-popover);
   display: none;
   animation: popoverSlideIn 0.14s ease both;
 }
 
-.info-popover[hidden] {
-  display: none;
-}
+.info-popover[hidden] { display: none; }
+.info-wrap.is-open .info-popover:not([hidden]) { display: block; }
 
-.info-wrap.is-open .info-popover:not([hidden]) {
-  display: block;
+.speed-info-popover { width: 372px; padding: 13px 15px; }
+.speed-info-head {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+  padding-bottom: 8px;
+  margin-bottom: 9px;
+  border-bottom: 1px solid var(--border);
 }
+.speed-info-list { margin: 0; display: flex; flex-direction: column; gap: 9px; }
+.speed-info-row { display: flex; flex-direction: column; gap: 2px; }
+.speed-info-row dt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); }
+.speed-info-row dd { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--muted); }
 
-.speed-stats {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 2px 0;
-  overflow: hidden;
+.speed-info-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 650;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  color: var(--text-2);
 }
+.speed-info-badge.is-throughput {
+  background: color-mix(in srgb, var(--c-speed) 14%, transparent);
+  border-color: color-mix(in srgb, var(--c-speed) 32%, transparent);
+  color: var(--c-speed);
+}
+.speed-info-badge.is-latency { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
 
-.speed-stat {
+/* 共享统计格样式（工具用量分析 .tools-stats 复用，保持兼容） */
+.speed-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 2px 0; overflow: hidden; }
+.speed-stat { min-width: 0; padding: 15px 18px; border-left: 1px solid var(--border); transition: background-color 0.14s ease; }
+.speed-stat:hover { background: var(--row-hover); }
+.speed-stat:first-child,
+.speed-stats .speed-stat:nth-child(4n + 1) { border-left: none; }
+.speed-stats .speed-stat:nth-child(n + 5) { border-top: 1px solid var(--border); }
+.speed-stats .speed-stat:first-child { background: radial-gradient(240px 140px at 0% 0%, var(--accent-soft), transparent 76%); }
+.speed-stat-k { font-size: 12px; font-weight: 550; color: var(--muted); }
+.speed-stat-v { margin-top: 5px; font-size: 21px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.18; white-space: nowrap; }
+.speed-stat-sub { margin-top: 3px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ==========================================================================
+   双柱 Bento 核心摘要（左：输出吞吐速度，右：首字响应延迟）
+   ========================================================================== */
+.speed-pillars { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; }
+
+.speed-pillar {
   min-width: 0;
-  padding: 15px 18px;
-  border-left: 1px solid var(--border);
-  transition: background-color 0.14s ease;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px 16px;
+  contain: layout style;
 }
 
-.speed-stat:hover {
-  background: var(--row-hover);
+.speed-pillar-throughput {
+  background:
+    radial-gradient(ellipse 85% 95% at 0% 0%, color-mix(in srgb, var(--c-speed) 12%, transparent), transparent 76%),
+    radial-gradient(ellipse 70% 85% at 100% 100%, color-mix(in srgb, var(--c-requests) 7%, transparent), transparent 80%),
+    var(--glass-bg);
+  border-color: color-mix(in srgb, var(--c-speed) 20%, var(--glass-border));
 }
 
-.speed-stat:first-child {
-  border-left: none;
+.speed-pillar-latency {
+  background:
+    radial-gradient(ellipse 85% 95% at 0% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 76%),
+    radial-gradient(ellipse 70% 85% at 100% 100%, color-mix(in srgb, var(--c-output) 6%, transparent), transparent 80%),
+    var(--glass-bg);
+  border-color: color-mix(in srgb, var(--accent) 20%, var(--glass-border));
 }
 
-.speed-stats .speed-stat:first-child {
-  background: radial-gradient(240px 140px at 0% 0%, var(--accent-soft), transparent 76%);
-}
+.speed-pillar-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.speed-pillar-title-wrap { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.speed-pillar-title { margin: 0; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
 
-.speed-stat-k {
-  font-size: 12px;
+.speed-pillar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.speed-pillar-icon.is-throughput {
+  background: color-mix(in srgb, var(--c-speed) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c-speed) 32%, transparent);
+  color: var(--c-speed);
+}
+.speed-pillar-icon.is-latency { background: var(--accent-soft); border: 1px solid var(--accent-ring); color: var(--accent); }
+
+.speed-dir-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.speed-dir-pill.is-higher {
+  background: color-mix(in srgb, var(--c-requests) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c-requests) 28%, transparent);
+  color: #168b67;
+}
+html[data-theme="dark"] .speed-dir-pill.is-higher { color: #5ce0b8; }
+.speed-dir-pill.is-lower { background: var(--accent-soft); border: 1px solid var(--accent-ring); color: var(--accent); }
+
+.speed-hero-band { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; min-width: 0; }
+.speed-hero-primary { min-width: 0; flex: 1; }
+.speed-metric-label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; font-weight: 550; color: var(--text-2); }
+
+.speed-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
   font-weight: 550;
   color: var(--muted);
-}
-
-.speed-stat-v {
-  margin-top: 5px;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  line-height: 1.18;
+  background: var(--tile-bg);
+  border: 1px solid var(--border);
   white-space: nowrap;
+  cursor: help;
 }
 
-.speed-stat-sub {
-  margin-top: 3px;
-  font-size: 11.5px;
+.speed-hero-val {
+  margin-top: 6px;
+  font-size: clamp(29px, 2.5vw, 36px);
+  font-weight: 730;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+  white-space: nowrap;
+  color: var(--text);
+}
+.speed-hero-val.is-throughput {
+  background: linear-gradient(135deg, #0284c7 0%, #2563eb 58%, #0d9488 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-theme="dark"] .speed-hero-val.is-throughput {
+  background: linear-gradient(135deg, #7dd3fc 0%, #69b6ef 56%, #5eead4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.speed-hero-val.is-latency {
+  background: linear-gradient(135deg, #6d28d9 0%, #6c5ce7 58%, #c026d3 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-theme="dark"] .speed-hero-val.is-latency {
+  background: linear-gradient(135deg, #c4b5fd 0%, #a58bf9 56%, #f0abfc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.speed-hero-val.is-muted,
+.speed-aside-val.is-muted,
+.speed-sub-v.is-muted {
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
-/* 模型速度排行：前 10 名分两栏（共享刻度），名称与档位完整显示 */
-.speed-models-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 28px;
+.speed-hero-sub { margin-top: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.speed-hero-aside {
+  min-width: 0;
+  max-width: 46%;
+  padding-left: 18px;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.speed-aside-label { font-size: 11.5px; font-weight: 550; color: var(--muted); white-space: nowrap; }
+.speed-aside-val { font-size: 20px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2; color: var(--text); white-space: nowrap; }
+.speed-aside-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+.speed-subgrid { display: grid; padding-top: 13px; border-top: 1px solid var(--border); }
+.speed-subgrid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.speed-subgrid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.speed-subcell { min-width: 0; padding: 0 14px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+.speed-subcell:first-child { padding-left: 0; border-left: none; }
+.speed-subcell:last-child { padding-right: 0; }
+.speed-sub-k { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11.5px; font-weight: 550; color: var(--muted); }
+.speed-sub-v { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.22; color: var(--text); white-space: nowrap; }
+.speed-sub-note { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.speed-cov-track { margin-top: 2px; height: 4px; width: 100%; border-radius: 999px; background: var(--grid); overflow: hidden; }
+.speed-cov-fill { display: block; height: 100%; border-radius: 999px; transition: width 0.24s ease; }
+.speed-cov-track.is-throughput .speed-cov-fill { background: linear-gradient(90deg, var(--c-speed), var(--c-requests)); }
+.speed-cov-track.is-latency .speed-cov-fill { background: linear-gradient(90deg, var(--accent), var(--c-output)); }
+
+/* ==========================================================================
+   一体化趋势与分布分析面板 + 模型性能排行卡片
+   ========================================================================== */
+.speed-workspace,
+.speed-models-card { display: flex; flex-direction: column; padding: 0; overflow: hidden; contain: layout style; }
+
+.speed-workspace-head,
+.speed-models-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 13px 20px;
+  background: var(--panel-wash);
+  border-bottom: 1px solid var(--border);
 }
 
-.speed-models-grid.is-single {
-  grid-template-columns: minmax(0, 1fr);
+.speed-workspace-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.speed-models-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: nowrap; }
+
+.speed-panel-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  color: var(--accent);
+  flex-shrink: 0;
 }
 
-.speed-models-grid .chart-body {
-  min-height: 0;
-}
+.speed-panel-title { margin: 0; font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+.speed-panel-note,
+.speed-panel-sub { margin: 0; font-size: 12px; color: var(--muted); }
+.speed-models-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 
-.speed-models-grid .chart-body[hidden] {
-  display: none;
+.speed-band[hidden],
+.speed-models-body[hidden],
+#speedViewModeGroup[hidden],
+#speedModelsModeGroup[hidden] { display: none; }
+
+.speed-band-grid { display: grid; grid-template-columns: minmax(0, 1.56fr) minmax(0, 1fr); }
+.speed-pane { min-width: 0; padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 10px; }
+.speed-pane-hist { border-left: 1px solid var(--border); }
+.speed-pane-head { display: flex; flex-direction: column; gap: 2px; }
+.speed-pane-title-row { display: flex; align-items: center; gap: 7px; }
+.speed-pane-icon { width: 14px; height: 14px; flex-shrink: 0; }
+.speed-pane-icon.is-throughput { color: var(--c-speed); }
+.speed-pane-icon.is-latency { color: var(--accent); }
+.speed-pane-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.speed-pane-sub { margin: 0; font-size: 11.5px; color: var(--muted); }
+.speed-pane .chart-body { min-height: 0; align-items: center; }
+
+.speed-models-body { padding: 14px 20px 18px; }
+.speed-models-grid { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 32px; }
+.speed-models-grid:not(.is-single)::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
+.speed-models-grid.is-single { grid-template-columns: minmax(0, 1fr); }
+.speed-models-grid .chart-body { min-height: 0; }
+.speed-models-grid .chart-body[hidden] { display: none; }

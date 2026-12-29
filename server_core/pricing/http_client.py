@@ -6,7 +6,9 @@ import http.client
 import json
 import socket
 import ssl
+import string
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -25,6 +27,7 @@ REQUEST_HEADERS: dict[str, str] = {
 }
 READ_CHUNK_BYTES = 65536
 MAX_REDIRECTS = 3
+MAX_REDIRECT_DRAIN_BYTES = 4096
 MIN_BUDGET_SEC = 0.05
 MIN_STEP_TIMEOUT_SEC = 0.01
 _SENSITIVE_REDIRECT_HEADERS = frozenset(("authorization", "cookie", "proxy-authorization"))
@@ -63,17 +66,26 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             raise TimeoutError("连接上游响应超时（超出总挂钟预算）")
         return max(MIN_STEP_TIMEOUT_SEC, min(base, rem) if base is not None else rem)
 
+    def _per_ip_timeout(self, remaining_ips: int) -> float | None:
+        step = self._step_timeout()
+        if step is None or remaining_ips <= 1:
+            return step
+        return max(MIN_STEP_TIMEOUT_SEC, step / remaining_ips)
+
     def _open_raw_socket(self) -> socket.SocketType:
         if self._via_proxy and self._tunnel_host:
             return socket.create_connection((self.host, self.port), self._step_timeout())
         if not self._validated_ips:
             raise OSError(f"缺少可用的公网解析地址: {self.host}")
         last_err: OSError | None = None
-        for ip_str in self._validated_ips:
+        total = len(self._validated_ips)
+        for idx, ip_str in enumerate(self._validated_ips):
             try:
-                return socket.create_connection((ip_str, self.port), self._step_timeout())
-            except (TimeoutError, socket.timeout):
-                raise
+                return socket.create_connection((ip_str, self.port), self._per_ip_timeout(total - idx))
+            except (TimeoutError, socket.timeout) as exc:
+                last_err = exc
+                if self._wall_deadline is not None and time.monotonic() >= self._wall_deadline:
+                    raise
             except OSError as exc:
                 last_err = exc
         raise last_err or OSError(f"连接公网目标失败: {self.host}")
@@ -120,10 +132,10 @@ class _DynamicHttpsProxyHandler(urllib.request.ProxyHandler):
         proxy = urllib.request.getproxies().get("https")
         if not proxy:
             return None
-        # `urllib` only tunnels HTTPS through HTTP/HTTPS proxies; bare `host:port` stays allowed while `socks5://` etc. are rejected.
+        # `urllib` sends plaintext `CONNECT` (plus Basic proxy auth), so only `http://` or bare `host:port` is allowed.
         if "://" in proxy:
             proxy_scheme = proxy.split("://", 1)[0].strip().lower()
-            if proxy_scheme not in ("http", "https"):
+            if proxy_scheme != "http":
                 raise ValueError(f"不支持的 HTTPS 代理协议: {proxy_scheme}")
         return self.proxy_open(req, proxy, "https")
 
@@ -168,11 +180,44 @@ def _strip_sensitive_headers(req: urllib.request.Request) -> None:
                 header_map.pop(key, None)
 
 
+def _drain_redirect_fp_bounded(fp: Any, wall_deadline: float | None) -> None:
+    """Drain at most `MAX_REDIRECT_DRAIN_BYTES` within `wall_deadline` before closing redirect stream."""
+    if fp is None:
+        return
+    try:
+        if wall_deadline is not None:
+            rem = wall_deadline - time.monotonic()
+            if rem <= 0:
+                return
+            _tighten_response_socket_timeout(fp, min(1.0, rem))
+        fp.read(MAX_REDIRECT_DRAIN_BYTES)
+    except OSError:
+        pass
+    finally:
+        try:
+            fp.close()
+        except OSError:
+            pass
+
+
+def _resolve_redirect_target(req: Any, headers: Any) -> str | None:
+    raw_loc = headers.get("location") or headers.get("uri")
+    if not raw_loc:
+        return None
+    parts = urllib.parse.urlparse(raw_loc)
+    if parts.scheme not in ("http", "https", ""):
+        raise urllib.error.HTTPError(raw_loc, 302, f"Redirection to url '{raw_loc}' is not allowed", headers, None)
+    if not parts.path and parts.netloc:
+        parts = parts._replace(path="/")
+    quoted = urllib.parse.quote(urllib.parse.urlunparse(parts), encoding="utf-8", safe=string.punctuation)
+    return urllib.parse.urljoin(req.full_url, quoted)
+
+
 class SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Allow at most `MAX_REDIRECTS` redirects, strictly to public HTTPS URLs with verified DNS IPs."""
+    """Allow at most `MAX_REDIRECTS` total hops (no repeats), strictly to public HTTPS URLs."""
 
     max_redirections = MAX_REDIRECTS
-    max_repeats = MAX_REDIRECTS
+    max_repeats = 1
 
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
         # Strict str check prevents a truthy MagicMock._tunnel_host from bypassing DNS SSRF checks in unit tests.
@@ -186,6 +231,46 @@ class SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
             if isinstance(wall_deadline, (int, float)) and not isinstance(wall_deadline, bool):
                 setattr(next_req, "_wall_deadline", wall_deadline)
         return next_req
+
+    def http_error_302(self, req: Any, fp: Any, code: int, msg: str, headers: Any) -> Any:
+        wall_deadline = getattr(req, "_wall_deadline", None)
+        eff_deadline = wall_deadline if isinstance(wall_deadline, (int, float)) and not isinstance(wall_deadline, bool) else None
+        try:
+            newurl = _resolve_redirect_target(req, headers)
+            if not newurl:
+                return None
+            new_req = self.redirect_request(req, fp, code, msg, headers, newurl)
+            if new_req is None:
+                return None
+        except BaseException:
+            if fp is not None:
+                try:
+                    fp.close()
+                except OSError:
+                    pass
+            raise
+
+        visited: dict[str, int] = dict(getattr(req, "redirect_dict", None) or {})
+        total_hops = int(getattr(req, "_redirect_count", 0))
+        if visited.get(newurl, 0) >= self.max_repeats or total_hops >= self.max_redirections:
+            _drain_redirect_fp_bounded(fp, eff_deadline)
+            raise urllib.error.HTTPError(req.full_url, code, self.inf_msg + msg, headers, None)
+        visited[newurl] = visited.get(newurl, 0) + 1
+        setattr(new_req, "redirect_dict", visited)
+        setattr(new_req, "_redirect_count", total_hops + 1)
+
+        _drain_redirect_fp_bounded(fp, eff_deadline)
+        raw_timeout = getattr(req, "timeout", None)
+        base_to = float(raw_timeout) if isinstance(raw_timeout, (int, float)) and not isinstance(raw_timeout, bool) else None
+        next_timeout: Any = raw_timeout if raw_timeout is not None else socket._GLOBAL_DEFAULT_TIMEOUT
+        if eff_deadline is not None:
+            rem = eff_deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError("重定向超出总挂钟预算")
+            next_timeout = max(MIN_STEP_TIMEOUT_SEC, min(base_to, rem) if base_to is not None else rem)
+        return self.parent.open(new_req, timeout=next_timeout)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _build_safe_https_opener() -> urllib.request.OpenerDirector:

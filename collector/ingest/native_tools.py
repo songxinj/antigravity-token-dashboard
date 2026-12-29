@@ -140,7 +140,8 @@ def _build_native_tool_calls(
     *,
     fallback_resolver: Any,
     valid_upper: int,
-) -> list[RawToolCall]:
+    strict_ts: bool = False,
+) -> list[RawToolCall] | None:
     """Align extracted tool steps with triggering gen_metadata turn tokens and browser billing."""
     if not tables.tool_steps:
         return []
@@ -155,6 +156,8 @@ def _build_native_tool_calls(
         if ts_val is None:
             ts_val = fallback_resolver(0, step_idx=step_idx)
         if ts_val is None or not is_valid_record_ts(ts_val, max_ts=valid_upper):
+            if strict_ts:
+                return None
             continue
         attr = turn_attr.get(step_idx)
         if attr is not None:
@@ -178,13 +181,13 @@ def _pick_regular_turn_index(dtc_ts: int, reg_ts: list[int], is_sorted: bool) ->
     if is_sorted:
         pos = bisect.bisect_right(reg_ts, dtc_ts) - 1
         return pos if pos >= 0 else 0
-    best = 0
+    best = -1
+    best_ts = -1
     for r_i, ts in enumerate(reg_ts):
-        if ts <= dtc_ts:
+        if ts <= dtc_ts and ts >= best_ts:
             best = r_i
-        else:
-            break
-    return best
+            best_ts = ts
+    return best if best >= 0 else 0
 
 
 def _attribute_db_tools_from_regular_turns(

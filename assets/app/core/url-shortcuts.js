@@ -11,9 +11,9 @@
   var urlSyncTimer = null;
   var initialUrlApplied = false;
 
-  // 即使两端日期均为空（?preset=custom 全开放自定义区间），也必须保留 custom 预设而非静默退回 today
+  // 即使两端日期均为空（?preset=custom）或仅传 start/end 未带 preset，也按 custom 保留而非静默退回 today
   function applyDatePresetFromUrl(parsed, now) {
-    if (parsed.preset === 'custom') {
+    if (parsed.preset === 'custom' || (!parsed.preset && (parsed.start || parsed.end))) {
       state.preset = 'custom';
       if (parsed.start && parsed.end) {
         state.startDate = parsed.start <= parsed.end ? parsed.start : parsed.end;
@@ -106,6 +106,7 @@
       dom.drawerBackdrop.hidden = false;
       dom.drawerBackdrop.classList.add('visible');
       dom.detailDrawer.classList.add('open');
+      if (typeof App.renderDrawerContent === 'function') App.renderDrawerContent();
     }
   }
 
@@ -213,7 +214,6 @@
 
   App.applyParsedUrlState = applyParsedUrlState;
   App.applyInitialUrlState = applyInitialUrlState;
-  App.syncUrlStateNow = syncUrlStateNow;
   App.scheduleUrlStateSync = scheduleUrlStateSync;
   App.handleGlobalShortcutKeydown = handleGlobalShortcutKeydown;
   App.bindGlobalShortcuts = bindGlobalShortcuts;

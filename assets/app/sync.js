@@ -51,14 +51,18 @@
       if (relRange.startDate !== state.startDate || relRange.endDate !== state.endDate) {
         return { nextRange: relRange, overviewOnly: false };
       }
-      return minuteAdvanced ? { nextRange: null, overviewOnly: true } : null;
+      // 仅日内粒度（today）需随分钟推进刷新时序桶；多日自然日视图无新数据时跳过每分钟重拉
+      return (p === 'today' && minuteAdvanced) ? { nextRange: null, overviewOnly: true } : null;
     }
     if (p === 'yesterday') {
       var yRange = App.computePresetRange('yesterday', nowDt);
       return (yRange.startDate !== state.startDate || yRange.endDate !== state.endDate) ? { nextRange: yRange, overviewOnly: false } : null;
     }
-    if (p === 'custom' && (!state.endDate || state.endDate === todayStr) && minuteAdvanced) {
-      return { nextRange: null, overviewOnly: !dayAdvanced };
+    if (p === 'custom' && (!state.endDate || state.endDate === todayStr)) {
+      var isSingleToday = state.startDate === todayStr && state.endDate === todayStr;
+      if (dayAdvanced) return { nextRange: null, overviewOnly: false };
+      if (isSingleToday && minuteAdvanced) return { nextRange: null, overviewOnly: true };
+      return null;
     }
     if (p === 'all' && (state.heatmapScope === '7d' || state.heatmapScope === '30d') && dayAdvanced) {
       return { nextRange: null, overviewOnly: true };
@@ -134,6 +138,11 @@
     });
   }
 
+  function triggerQuotaFollowSync(silent) {
+    if (typeof App.triggerQuotaRefresh !== 'function') return;
+    App.triggerQuotaRefresh({ silent: true, asyncMode: true, force: !silent, fromSync: true });
+  }
+
   function applyLoadedMetaAfterSync(meta, syncMeta, syncMode, prevCount, syncElapsedMs, silent) {
     if (!meta || meta.ok !== true || !App.loadServerMeta(meta, captureLiveSnapshot())) {
       throw new Error('刷新元数据失败');
@@ -182,6 +191,8 @@
     var prevCount = state.serverMeta ? (Number(state.serverMeta.total_records) || 0) : 0;
     var startMs = Date.now();
     App.setSyncingUI(true, syncMode, silent);
+    // 与 /api/sync 并行触发额度刷新，把 agy.exe 冷启动隐藏在 SQLite 同步与图表重绘期间
+    if (state.syncAvailable) triggerQuotaFollowSync(silent);
 
     var syncUrl = syncMode === 'full' ? '/api/sync?full=1' : '/api/sync';
     return App.fetchWithTimeout(syncUrl, {
@@ -234,5 +245,4 @@
   }
 
   App.performSync = performSync;
-  App.executeOnlineSync = executeOnlineSync;
 })(typeof window !== 'undefined' ? window : globalThis);

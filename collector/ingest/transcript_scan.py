@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 from collections.abc import Callable
 from pathlib import Path
@@ -20,12 +21,14 @@ from collector.ingest.transcript_compaction import (  # noqa: F401
 
 _USER_NEEDLE = b'"USER_INPUT"'
 _CKPT_NEEDLE = b'"CHECKPOINT"'
+_USER_TYPE_RE = re.compile(rb'"type"\s*:\s*"USER_INPUT"')
+_CKPT_TYPE_RE = re.compile(rb'"type"\s*:\s*"CHECKPOINT"')
 
 
 def _scan_bytes_buffer(
     data: bytes, acc: _ScanAccumulator, *, need_first_user: bool, need_ckpt: bool, clean_len_out: list[int] | None
 ) -> None:
-    """Scan an in-memory bytes buffer via C-level bytes.find() to skip non-matching lines."""
+    """Scan an in-memory bytes buffer via C-level bytes.find() and type-field precheck."""
     n = len(data)
     if need_first_user and acc.first_user_box[0] is None:
         pos = 0
@@ -35,7 +38,8 @@ def _scan_bytes_buffer(
                 break
             ls, le = data.rfind(b"\n", 0, hit) + 1, data.find(b"\n", hit)
             end = le if le >= 0 else n
-            if _capture_first_user_line(data[ls:end], acc.first_user_box, clean_len_out):
+            line = data[ls:end]
+            if _USER_TYPE_RE.search(line) and _capture_first_user_line(line, acc.first_user_box, clean_len_out):
                 break
             pos = end + 1
 
@@ -48,11 +52,13 @@ def _scan_bytes_buffer(
             break
         ls, le = data.rfind(b"\n", 0, hit) + 1, data.find(b"\n", hit)
         end = le if le >= 0 else n
-        parsed_c = _try_parse_real_checkpoint_line(data[ls:end])
-        if parsed_c is not None:
-            acc.no_step += _record_real_checkpoint_hit(
-                parsed_c[0], parsed_c[1], acc.seen_real, acc.seen_ckpt, acc.counts_by_step, acc.ckpt_rows
-            )
+        line = data[ls:end]
+        if _CKPT_TYPE_RE.search(line):
+            parsed_c = _try_parse_real_checkpoint_line(line)
+            if parsed_c is not None:
+                acc.no_step += _record_real_checkpoint_hit(
+                    parsed_c[0], parsed_c[1], acc.seen_real, acc.seen_ckpt, acc.counts_by_step, acc.ckpt_rows
+                )
         pos = end + 1
 
 
@@ -60,10 +66,10 @@ def _scan_transcript_stream(
     fh: Any, acc: _ScanAccumulator, *, need_first_user: bool, need_ckpt: bool, clean_len_out: list[int] | None
 ) -> None:
     for raw_line in fh:
-        if need_first_user and acc.first_user_box[0] is None and _USER_NEEDLE in raw_line:
+        if need_first_user and acc.first_user_box[0] is None and _USER_NEEDLE in raw_line and _USER_TYPE_RE.search(raw_line):
             if _capture_first_user_line(raw_line, acc.first_user_box, clean_len_out) and not need_ckpt:
                 break
-        if not need_ckpt or _CKPT_NEEDLE not in raw_line:
+        if not need_ckpt or _CKPT_NEEDLE not in raw_line or not _CKPT_TYPE_RE.search(raw_line):
             continue
         parsed_c = _try_parse_real_checkpoint_line(raw_line)
         if parsed_c is not None:
@@ -72,12 +78,42 @@ def _scan_transcript_stream(
             )
 
 
+def _apply_incremental_delta(
+    transcript_path: Path, offset: int, anchor: bytes, delta: bytes, acc: _ScanAccumulator,
+    *, need_first_user: bool, prev_checked: bool, prev_clean_len: int, clean_len_out: list[int] | None,
+) -> tuple[_ScanAccumulator, dict[str, Any]]:
+    # Export tr_inc strictly at the newline-aligned prefix, then scan any partial trailing line into acc.
+    last_nl = delta.rfind(b"\n")
+    complete = delta[: last_nl + 1] if last_nl >= 0 else b""
+    need_fu_delta = bool(need_first_user and acc.first_user_box[0] is None)
+    if complete:
+        _scan_bytes_buffer(
+            complete, acc, need_first_user=need_fu_delta, need_ckpt=True,
+            clean_len_out=clean_len_out if need_fu_delta else None,
+        )
+    new_offset = offset + len(complete)
+    new_tail = (anchor + complete)[-_TAIL_SIG_BYTES:] if complete else anchor
+    exported = _export_tr_inc(
+        transcript_path, new_offset, _tail_digest(new_tail), acc,
+        first_user_checked=prev_checked or need_first_user,
+    )
+    if len(complete) < len(delta):
+        need_fu_tail = bool(need_first_user and acc.first_user_box[0] is None)
+        _scan_bytes_buffer(
+            delta[len(complete) :], acc, need_first_user=need_fu_tail, need_ckpt=True,
+            clean_len_out=clean_len_out if need_fu_tail else None,
+        )
+    if clean_len_out is not None and not clean_len_out and prev_clean_len > 0:
+        clean_len_out.append(prev_clean_len)
+    return acc, exported
+
+
 def _try_incremental_tail_scan(
     transcript_path: Path, file_size: int, *, need_first_user: bool,
     prev_tr_inc: dict[str, Any] | None, prev_first_user: str | None,
     prev_clean_len: int, clean_len_out: list[int] | None,
 ) -> tuple[_ScanAccumulator, dict[str, Any]] | None:
-    """Read only appended complete lines when the 256B tail anchor matches; else return None."""
+    """Read only appended bytes when the 256B tail anchor matches; else return None."""
     if not isinstance(prev_tr_inc, dict) or prev_tr_inc.get("v") != 1:
         return None
     if prev_tr_inc.get("path") != os.path.normcase(str(transcript_path)):
@@ -85,9 +121,11 @@ def _try_incremental_tail_scan(
     offset, tail_sig = prev_tr_inc.get("offset"), prev_tr_inc.get("tail_sig")
     if not isinstance(offset, int) or offset <= 0 or file_size < offset or not isinstance(tail_sig, str):
         return None
-    if need_first_user and (not prev_tr_inc.get("first_user_found") or prev_first_user is None):
+    prev_found = bool(prev_tr_inc.get("first_user_found"))
+    prev_checked = bool(prev_tr_inc.get("first_user_checked") or prev_found)
+    if need_first_user and ((not prev_checked) or (prev_found and prev_first_user is None)):
         return None
-    acc = _restore_accumulator(prev_tr_inc, prev_first_user)
+    acc = _restore_accumulator(prev_tr_inc, prev_first_user if prev_found else None)
     if acc is None:
         return None
 
@@ -102,17 +140,11 @@ def _try_incremental_tail_scan(
                 clean_len_out.append(prev_clean_len)
             return acc, prev_tr_inc
         delta = fh.read()
-
-    # Only advance offset through the last complete newline so partial in-flight lines are retried next sync.
-    last_nl = delta.rfind(b"\n")
-    complete = delta[: last_nl + 1] if last_nl >= 0 else b""
-    if complete:
-        _scan_bytes_buffer(complete, acc, need_first_user=False, need_ckpt=True, clean_len_out=None)
-    new_offset = offset + len(complete)
-    new_tail = (anchor + complete)[-_TAIL_SIG_BYTES:] if complete else anchor
-    if clean_len_out is not None and prev_clean_len > 0:
-        clean_len_out.append(prev_clean_len)
-    return acc, _export_tr_inc(transcript_path, new_offset, _tail_digest(new_tail), acc)
+    return _apply_incremental_delta(
+        transcript_path, offset, anchor, delta, acc,
+        need_first_user=need_first_user, prev_checked=prev_checked,
+        prev_clean_len=prev_clean_len, clean_len_out=clean_len_out,
+    )
 
 
 def _read_and_scan_handle(
@@ -126,7 +158,10 @@ def _read_and_scan_handle(
         # Export tr_inc strictly at the newline-aligned prefix before scanning any partial trailing line.
         if aligned > 0:
             _scan_bytes_buffer(data[:aligned], acc, need_first_user=need_first_user, need_ckpt=need_ckpt, clean_len_out=clean_len_out)
-        tr_inc = _export_tr_inc(transcript_path, aligned, _tail_digest(data[:aligned]), acc) if (need_ckpt and aligned > 0) else None
+        tr_inc = (
+            _export_tr_inc(transcript_path, aligned, _tail_digest(data[:aligned]), acc, first_user_checked=need_first_user)
+            if (need_ckpt and aligned > 0) else None
+        )
         if aligned < len(data):
             _scan_bytes_buffer(data[aligned:], acc, need_first_user=need_first_user, need_ckpt=need_ckpt, clean_len_out=clean_len_out)
         return tr_inc

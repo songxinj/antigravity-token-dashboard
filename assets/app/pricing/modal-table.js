@@ -4,9 +4,11 @@
   var App = global.AgyApp = global.AgyApp || {};
   var dom = App.dom;
   var state = App.state;
+  var cachedGroups = null;
+  var cachedGroupsAgg = null;
+  var cachedGroupsModels = null;
 
-  var DEFAULT_MODAL_SUBTEXT =
-    '按基础模型家族配置（自动覆盖所有推理档位），默认基于 2026-11-27 官方公开 API 参考价与汇率中间价 6.7075；在线模式自动持久化至本地 data/settings.json';
+  var DEFAULT_MODAL_SUBTEXT = '按基础模型家族配置（所有档位共享同一单价）';
 
   function formatSyncStamp(isoStr) {
     if (!isoStr || typeof isoStr !== 'string') return '';
@@ -21,15 +23,10 @@
     var live = state.pricing && state.pricing.live;
     if (dom.pricingModalSub) {
       if (live) {
-        var parts = [];
         var tsLabel = formatSyncStamp(live.syncedAt);
-        if (tsLabel) parts.push(tsLabel);
-        if (live.priceSource) parts.push(live.priceSource);
-        if (live.rateSource && live.rate) parts.push(live.rateSource + ' ' + App.formatRateNum(live.rate));
         dom.pricingModalSub.textContent =
           '已同步最新参考价与汇率' +
-          (parts.length ? ('（' + parts.join(' · ') + '）') : '') +
-          (state.syncAvailable ? '，已保存至本地 data/settings.json' : '，保存在本地浏览器');
+          (tsLabel ? ('（' + tsLabel + '）') : '');
       } else {
         dom.pricingModalSub.textContent = DEFAULT_MODAL_SUBTEXT;
       }
@@ -75,6 +72,7 @@
       var m = state.sortedModels[i];
       var parsed = App.parsePricingFamily(m.name);
       var fam = parsed.family;
+      if (typeof App.isHiddenPricingFamily === 'function' && App.isHiddenPricingFamily(fam)) continue;
       var grp = map.get(fam);
       if (!grp) {
         grp = {
@@ -220,13 +218,20 @@
     );
   }
 
-  function renderPricingModalTable(precomputedCost) {
+  function renderPricingModalTable(precomputedCost, opts) {
     if (!dom.pricingTableBody || !state.raw) return;
     var agg = state.agg;
     var cur = state.pricing.currency;
     var cost = precomputedCost || (agg ? ((agg.derived && agg.derived.cost) || App.recomputeAggCost(agg)) : null);
 
-    var allGroups = buildPricingFamilyGroups();
+    var reuseGroups = Boolean(opts && opts.reuseGroups) && cachedGroups &&
+      cachedGroupsAgg === agg && cachedGroupsModels === state.sortedModels;
+    var allGroups = reuseGroups ? cachedGroups : buildPricingFamilyGroups();
+    if (!reuseGroups) {
+      cachedGroups = allGroups;
+      cachedGroupsAgg = agg;
+      cachedGroupsModels = state.sortedModels;
+    }
     var q = state.pricingSearch.trim().toLowerCase();
     var list = q ? allGroups.filter(function (g) { return g.searchText.indexOf(q) !== -1; }) : allGroups;
     state.pricingFamilies = list;
@@ -253,8 +258,6 @@
   App.updatePricingModalHeaderMeta = updatePricingModalHeaderMeta;
   App.syncCurrencyToggleUI = syncCurrencyToggleUI;
   App.buildPricingFamilyGroups = buildPricingFamilyGroups;
-  App.sumFamilyCostUsd = sumFamilyCostUsd;
-  App.updatePricingModalFooter = updatePricingModalFooter;
   App.updatePricingModalLiveValues = updatePricingModalLiveValues;
   App.renderPricingModalTable = renderPricingModalTable;
 })(typeof window !== 'undefined' ? window : globalThis);

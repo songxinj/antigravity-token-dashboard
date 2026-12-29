@@ -6,6 +6,24 @@
   var state = App.state;
 
   var PRICING_SYNC_TIMEOUT_MS = 15000;
+  var LIVE_PRICING_TTL_MS = 24 * 60 * 60 * 1000;
+  var UNPRICED_SYNC_COOLDOWN_MS = 10 * 60 * 1000;
+  var IGNORED_SYNTHETIC_FAMILIES = {
+    '未记录模型 (旧日志)': true,
+    'Context Compaction': true,
+    '未知模型': true,
+    'unknown': true
+  };
+  var lastUnpricedSig = '';
+  var lastUnpricedAttemptAt = 0;
+
+  function isLivePricingFresh(live) {
+    if (!live || !live.syncedAt) return false;
+    var syncedMs = Date.parse(live.syncedAt);
+    if (!isFinite(syncedMs)) return false;
+    var age = Date.now() - syncedMs;
+    return age >= -60000 && age < LIVE_PRICING_TTL_MS;
+  }
 
   function fetchPricingJsonWithTimeout(url, options, timeoutMs) {
     if (typeof fetch !== 'function') {
@@ -73,6 +91,16 @@
         out.push(defaults[j]);
       }
     }
+    var prevLiveModels = state.pricing && state.pricing.live && state.pricing.live.models;
+    if (prevLiveModels && typeof prevLiveModels === 'object') {
+      var liveKeys = Object.keys(prevLiveModels);
+      for (var k = 0; k < liveKeys.length; k++) {
+        if (!set.has(liveKeys[k])) {
+          set.add(liveKeys[k]);
+          out.push(liveKeys[k]);
+        }
+      }
+    }
     return out;
   }
 
@@ -123,9 +151,10 @@
     var families = collectTargetFamilies();
     setPricingSyncUi(true);
 
+    var preserveOv = Boolean(silent || (opts && opts.preserveOverrides));
     return requestLatestPricing(families, hasLoadedModels).then(function (payload) {
-      var summary = App.applyLivePricingSync(payload, { preserveOverrides: silent });
-      if (dom.pricingRateInput && summary.rateUpdated) {
+      var summary = App.applyLivePricingSync(payload, { preserveOverrides: preserveOv });
+      if (dom.pricingRateInput && summary.rateUpdated && (!silent || document.activeElement !== dom.pricingRateInput)) {
         dom.pricingRateInput.value = App.formatRateNum(summary.rate);
         var field = typeof dom.pricingRateInput.closest === 'function'
           ? dom.pricingRateInput.closest('.pricing-rate-field')
@@ -146,8 +175,46 @@
     });
   }
 
+  function collectUnpricedFamilies() {
+    var names = [];
+    if (Array.isArray(state.sortedModels) && state.sortedModels.length > 0) {
+      for (var i = 0; i < state.sortedModels.length; i++) names.push(state.sortedModels[i].name);
+    } else if (state.raw && Array.isArray(state.raw.models)) {
+      names = state.raw.models;
+    }
+    var liveModels = state.pricing && state.pricing.live && state.pricing.live.models;
+    var overrides = state.pricing && state.pricing.overrides;
+    var seen = Object.create(null);
+    var missing = [];
+    for (var j = 0; j < names.length; j++) {
+      var fam = typeof App.getPricingFamily === 'function' ? App.getPricingFamily(names[j]) : String(names[j] || '').trim();
+      if (!fam || IGNORED_SYNTHETIC_FAMILIES[fam] || seen[fam]) continue;
+      seen[fam] = true;
+      if (App.hasOwnPricingKey && App.hasOwnPricingKey(liveModels, fam)) continue;
+      if (App.hasOwnPricingKey && App.hasOwnPricingKey(overrides, fam)) continue;
+      var defP = typeof App.getDefaultModelPrice === 'function' ? App.getDefaultModelPrice(fam) : null;
+      if (defP && defP.isFallback === true) missing.push(fam);
+    }
+    missing.sort();
+    return missing;
+  }
+
+  function maybeAutoSyncUnpricedModels() {
+    if (!state.syncAvailable || state.pricingSyncing || !state.raw) return Promise.resolve(null);
+    var missing = collectUnpricedFamilies();
+    if (!missing.length) return Promise.resolve(null);
+    var sig = missing.join('\n');
+    var nowMs = Date.now();
+    if (sig === lastUnpricedSig && (nowMs - lastUnpricedAttemptAt) < UNPRICED_SYNC_COOLDOWN_MS) {
+      return Promise.resolve(null);
+    }
+    lastUnpricedSig = sig;
+    lastUnpricedAttemptAt = nowMs;
+    return syncLatestPricing({ silent: true, preserveOverrides: true });
+  }
+
   function maybeInitLivePricing() {
-    if ((state.pricing && state.pricing.live) || state.pricingInitAttempted || state.pricingSyncing) {
+    if (isLivePricingFresh(state.pricing && state.pricing.live) || state.pricingInitAttempted || state.pricingSyncing) {
       return Promise.resolve(null);
     }
     state.pricingInitAttempted = true;
@@ -157,4 +224,5 @@
   App.fetchPricingJsonWithTimeout = fetchPricingJsonWithTimeout;
   App.syncLatestPricing = syncLatestPricing;
   App.maybeInitLivePricing = maybeInitLivePricing;
+  App.maybeAutoSyncUnpricedModels = maybeAutoSyncUnpricedModels;
 })(typeof window !== 'undefined' ? window : globalThis);

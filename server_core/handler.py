@@ -9,11 +9,13 @@ from typing import Any
 
 from server_core import api as sapi
 from server_core import bundle as sbundle
+from server_core import cache as scache
+from server_core import http_negotiation as hneg
+from server_core import quota as squota
+from server_core import request_guards as rguards
 from server_core import settings as ssettings
-from server_core import support as sup
 from server_core.http_base import SecureHttpHandler
 from server_core.http_server import (  # noqa: F401
-    CONNECTION_ACQUIRE_TIMEOUT_SEC,
     MAX_CONCURRENT_CONNECTIONS,
     DashboardHTTPServer,
 )
@@ -75,7 +77,7 @@ class DashboardHandler(SecureHttpHandler):
     def _fetch_bundle(self, base_dir: Path, kind: str, path: str, err_label: str, *, head_only: bool) -> tuple[bool, Any]:
         try:
             return True, sbundle.get_bundled_resource(base_dir, kind, sleep_fn=self._sleep_fn())
-        except sup.TransientFileLockError:
+        except scache.TransientFileLockError:
             self._send_transient_busy("静态资源正在更新中，请稍后重试", head_only=head_only)
             return False, None
         except Exception:
@@ -106,50 +108,102 @@ class DashboardHandler(SecureHttpHandler):
         self._send_cached_blob(bundled_html[0], bundled_html[1], head_only=head_only)
         return True
 
+    def _send_static_target(self, target: Path, *, head_only: bool) -> None:
+        try:
+            self._send_cached_file(target, hneg.guess_content_type(target), head_only=head_only)
+        except Exception as exc:
+            if scache.is_transient_win_lock(exc):
+                self._send_transient_busy("静态资源正在更新中，请稍后重试", head_only=head_only)
+                return
+            self._log_exception("read static failed")
+            self._send_json(500, {"ok": False, "error": "读取静态资源失败"}, head_only=head_only)
+
     def _serve_static_or_bundle(self, path: str, *, head_only: bool) -> None:
         base_dir = self._runtime().base_dir
         if self._try_serve_bundled_route(base_dir, path, head_only=head_only):
             return
-        status, target, err_msg = sup.resolve_whitelisted_static(
-            path, base_dir=base_dir, out_dir=self.server.out_dir,
-            is_cross_site=self._is_cross_site(), sleep_fn=self._sleep_fn(),
+        status, target, err_msg = hneg.resolve_whitelisted_static(
+            path, base_dir=base_dir, sleep_fn=self._sleep_fn(),
         )
         if status == 204:
             self._send_empty(204, extra_headers={"Cache-Control": "no-cache"})
-        elif status == 503:
+            return
+        if status == 503:
             self._send_transient_busy(err_msg, head_only=head_only)
-        elif status != 200 or target is None:
+            return
+        if status != 200 or target is None:
             self._send_json(status, {"ok": False, "error": err_msg}, head_only=head_only)
-        else:
-            try:
-                self._send_cached_file(target, sup.guess_content_type(target), head_only=head_only)
-            except Exception as exc:
-                if sup.is_transient_win_lock(exc):
-                    self._send_transient_busy("静态资源正在更新中，请稍后重试", head_only=head_only)
-                    return
-                self._log_exception("read static failed")
-                self._send_json(500, {"ok": False, "error": "读取静态资源失败"}, head_only=head_only)
+            return
+        self._send_static_target(target, head_only=head_only)
+
+    def _handle_health_get(self, *, head_only: bool) -> None:
+        if self._is_cross_site():
+            self._send_json(403, {"ok": False, "error": "禁止跨站访问健康检查"}, head_only=head_only)
+            return
+        payload: dict[str, Any] = {"ok": True, "app": self._runtime().app_id}
+        if getattr(self.server, "startup_syncing", False):
+            payload["starting"] = True
+        self._send_json(200, payload, head_only=head_only)
+
+    def _handle_settings_get(self, *, head_only: bool) -> None:
+        if self._is_cross_site():
+            self._send_json(403, {"ok": False, "error": "禁止跨站读取设置"}, head_only=head_only)
+            return
+        exists, settings = ssettings.read_settings(self.server.out_dir)
+        self._send_json(200, {"ok": True, "exists": exists, "settings": settings}, head_only=head_only)
+
+    def _handle_quota_get(self, *, head_only: bool) -> None:
+        if self._is_cross_site():
+            self._send_json(403, {"ok": False, "error": "禁止跨站读取账户额度"}, head_only=head_only)
+            return
+        try:
+            payload = squota.get_quota_snapshot(self.server.out_dir)
+        except Exception:
+            self._log_exception("quota get failed")
+            self._send_json(
+                500,
+                {"ok": False, "error": "读取账户额度失败，请稍后重试"},
+                extra_headers={"Cache-Control": "no-store"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(200, payload, extra_headers={"Cache-Control": "no-store"}, head_only=head_only)
 
     def _handle_read_request(self, head_only: bool = False) -> None:
         if not self._validate_host(head_only=head_only):
             return
+        framing_err = rguards.validate_empty_body_headers(self.headers)
+        if framing_err is not None:
+            self.close_connection = True
+            self._send_json(
+                framing_err[0],
+                {"ok": False, "error": framing_err[1]},
+                extra_headers={"Connection": "close"},
+                head_only=head_only,
+            )
+            return
         path = self._request_path()
         if path == "/api/health":
-            self._send_json(200, {"ok": True, "app": self._runtime().app_id}, head_only=head_only)
-        elif self._handle_sqlite_api(path, head_only=head_only):
+            self._handle_health_get(head_only=head_only)
             return
-        elif path == "/api/settings":
-            if self._is_cross_site():
-                self._send_json(403, {"ok": False, "error": "禁止跨站读取设置"}, head_only=head_only)
-                return
-            exists, settings = ssettings.read_settings(self.server.out_dir)
-            self._send_json(200, {"ok": True, "exists": exists, "settings": settings}, head_only=head_only)
-        elif path in ("/api/sync", "/api/pricing/sync"):
-            self._send_json(405, {"ok": False, "error": f"请使用 POST 请求 {path}"}, extra_headers={"Allow": "POST"}, head_only=head_only)
-        elif path.startswith("/api/"):
+        if self._handle_sqlite_api(path, head_only=head_only):
+            return
+        if path == "/api/settings":
+            self._handle_settings_get(head_only=head_only)
+            return
+        if path == "/api/quota":
+            self._handle_quota_get(head_only=head_only)
+            return
+        if path in ("/api/sync", "/api/pricing/sync", "/api/quota/refresh"):
+            self._send_json(
+                405, {"ok": False, "error": f"请使用 POST 请求 {path}"},
+                extra_headers={"Allow": "POST"}, head_only=head_only,
+            )
+            return
+        if path.startswith("/api/"):
             self._send_json(404, {"ok": False, "error": "未知接口"}, head_only=head_only)
-        else:
-            self._serve_static_or_bundle(path, head_only=head_only)
+            return
+        self._serve_static_or_bundle(path, head_only=head_only)
 
     # -- Write routes -------------------------------------------------------
 
@@ -177,6 +231,28 @@ class DashboardHandler(SecureHttpHandler):
             rt.pricing_sync_lock.release()
         self._send_json(200 if result_payload.get("ok") else 502, result_payload)
 
+    def _handle_quota_refresh_post(self) -> None:
+        body_ok, body_bytes = self._read_post_body_guarded()
+        if not body_ok:
+            return
+        raw_query = urllib.parse.urlsplit(self.path).query
+        try:
+            async_mode, force = rguards.parse_quota_refresh_flags(raw_query, body_bytes)
+        except ValueError as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+        try:
+            payload = squota.refresh_quota(self.server.out_dir, async_mode=async_mode, force=force)
+        except Exception:
+            self._log_exception("quota refresh failed")
+            self._send_json(
+                500,
+                {"ok": False, "error": "刷新账户额度失败，请稍后重试"},
+                extra_headers={"Cache-Control": "no-store"},
+            )
+            return
+        self._send_json(200, payload, extra_headers={"Cache-Control": "no-store"})
+
     def _handle_settings_post(self) -> None:
         body_ok, body_bytes = self._read_post_body_guarded()
         if not body_ok:
@@ -186,7 +262,10 @@ class DashboardHandler(SecureHttpHandler):
         except ValueError as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})
             return
-        except Exception:
+        except Exception as exc:
+            if scache.is_transient_win_lock(exc):
+                self._send_transient_busy("配置文件正被占用，请稍后重试")
+                return
             self._log_exception("save settings failed")
             self._send_json(500, {"ok": False, "error": "保存设置失败，请稍后重试"})
             return
@@ -259,7 +338,7 @@ class DashboardHandler(SecureHttpHandler):
         if not ok:
             return
         req_path = self._request_path()
-        allow = "POST" if req_path in ("/api/sync", "/api/pricing/sync") else ("GET, HEAD, POST" if req_path == "/api/settings" else "GET, HEAD")
+        allow = "POST" if req_path in ("/api/sync", "/api/pricing/sync", "/api/quota/refresh") else ("GET, HEAD, POST" if req_path == "/api/settings" else "GET, HEAD")
         self._send_json(405, {"ok": False, "error": f"不支持的请求方法: {self.command}"}, extra_headers={"Allow": allow})
 
     def do_GET(self) -> None:
@@ -271,14 +350,17 @@ class DashboardHandler(SecureHttpHandler):
     def do_POST(self) -> None:
         if not self._validate_host():
             return
-        req_path = self._request_path()
-        if req_path == "/api/pricing/sync":
-            self._handle_pricing_sync_post()
-        elif req_path == "/api/settings":
-            self._handle_settings_post()
-        elif req_path == "/api/sync":
-            self._handle_sync_post()
-        elif self._read_body()[0]:
+        post_routes = {
+            "/api/pricing/sync": self._handle_pricing_sync_post,
+            "/api/quota/refresh": self._handle_quota_refresh_post,
+            "/api/settings": self._handle_settings_post,
+            "/api/sync": self._handle_sync_post,
+        }
+        handler_fn = post_routes.get(self._request_path())
+        if handler_fn is not None:
+            handler_fn()
+            return
+        if self._read_body()[0]:
             self._send_json(404, {"ok": False, "error": "未知接口"})
 
     def do_OPTIONS(self) -> None: self._handle_unsupported_method()

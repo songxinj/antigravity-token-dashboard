@@ -81,6 +81,73 @@ class ModelNormalizationTests(unittest.TestCase):
             collect.LEGACY_UNRECORDED_MODEL,
         )
 
+    def test_gemini_helium_and_orchestrator_carbon_normalization(self) -> None:
+        exact_cases = [
+            ("gemini-helium-xhigh", "Gemini Helium (XHigh)"),
+            ("gemini-helium-high", "Gemini Helium (High)"),
+            ("gemini-helium-medium", "Gemini Helium (Medium)"),
+            ("gemini-helium-low", "Gemini Helium (Low)"),
+            ("gemini-4-helium-xhigh", "Gemini Helium (XHigh)"),
+            ("gemini-4-helium-high", "Gemini Helium (High)"),
+            ("gemini-4-helium-medium", "Gemini Helium (Medium)"),
+            ("gemini-4-helium-low", "Gemini Helium (Low)"),
+            ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+        ]
+        for mid, expected in exact_cases:
+            with self.subTest(mid=mid):
+                self.assertEqual(collect.normalize_model_name(mid, "", 0), expected)
+                self.assertEqual(collect.normalize_model_name(mid, "Gemini 4 Neon (Low)", 0), expected)
+
+        self.assertEqual(collect.normalize_model_name("gemini-helium", "Gemini Helium (XHigh)", 0), "Gemini Helium (XHigh)")
+        self.assertEqual(collect.normalize_model_name("gemini-4-helium", "Gemini Helium (Low)", 0), "Gemini Helium (Low)")
+        self.assertEqual(collect.normalize_model_name("gemini-helium", "", 0), "Gemini Helium (High)")
+        self.assertEqual(collect.normalize_model_name("gemini-helium", "Gemini 4 Neon (Low)", 0), "Gemini Helium (High)")
+        self.assertEqual(collect.normalize_model_name("gemini-helium", "Gemini 3.8 Flash (Low)", 0), "Gemini Helium (High)")
+        self.assertEqual(collect.normalize_model_name("gemini-helium", "Gemini 3.1 Pro (Low)", 0), "Gemini Helium (High)")
+        self.assertEqual(collect.normalize_model_name("gemini-helium-preview", "Gemini 4 Neon (High)", 0), "gemini-helium-preview")
+        self.assertEqual(collect.normalize_model_name("", "Gemini Helium (High)", 0), "Gemini Helium (High)")
+        self.assertEqual(collect.infer_model_ctx_limit("Gemini Helium (High)"), 1_000_000)
+        self.assertEqual(collect.infer_model_ctx_limit("Orchestrator (Carbon)"), 1_000_000)
+
+    def test_future_unregistered_model_codename_guard_and_slug_humanization(self) -> None:
+        from collector.core.model_norm import _extract_gemini_codename
+
+        self.assertEqual(_extract_gemini_codename("gemini-4-lithium-xhigh"), "lithium")
+        self.assertEqual(_extract_gemini_codename("Gemini 5 Krypton (Medium)"), "krypton")
+        self.assertIsNone(_extract_gemini_codename("Gemini 3.8 Flash (High)"))
+        self.assertIsNone(_extract_gemini_codename("Gemini 3.1 Pro (High)"))
+
+        # Generic slug fallback preserves full thinking tier when label is empty or mismatched.
+        cases = [
+            ("gemini-lithium-xhigh", "", "Gemini Lithium (XHigh)"),
+            ("gemini-4-lithium-xhigh", "Gemini 4 Neon (Low)", "Gemini 4 Lithium (XHigh)"),
+            ("gemini-4-lithium-xhigh", "Gemini 4 Lithium (Low)", "Gemini 4 Lithium (XHigh)"),
+            ("gemini-5-krypton-medium", "Gemini 4 Lithium (High)", "Gemini 5 Krypton (Medium)"),
+            ("gemini-krypton-medium", "", "Gemini Krypton (Medium)"),
+            ("gemini-5-lithium-tiered-high", "Gemini 3.8 Flash (Low)", "Gemini 5 Lithium Tiered (High)"),
+            ("gemini-pro-orchestrator-lithium", "Orchestrator (Krypton)", "Orchestrator (Lithium)"),
+            ("claude-opus-6-0-high", "Gemini 4 Neon (Low)", "Claude Opus 6.0 (High)"),
+            ("claude-sonnet-6-5-thinking", "", "Claude Sonnet 6.5 (Thinking)"),
+            ("gemini-4.2-flash-low", "", "Gemini 4.2 Flash (Low)"),
+        ]
+        for mid, lbl, expected in cases:
+            with self.subTest(mid=mid, lbl=lbl):
+                self.assertEqual(collect.normalize_model_name(mid, lbl, 0), expected)
+
+        # Tier-less unregistered codename accepts matching UI label but rejects cross-family parent label.
+        self.assertEqual(
+            collect.normalize_model_name("gemini-lithium", "Gemini Lithium (XHigh)", 0),
+            "Gemini Lithium (XHigh)",
+        )
+        self.assertEqual(
+            collect.normalize_model_name("gemini-lithium", "Gemini Krypton (Low)", 0),
+            "Gemini Lithium",
+        )
+        self.assertEqual(
+            collect.normalize_model_name("gemini-3.8-flash", "Gemini Lithium (Low)", 0),
+            "Gemini 3.8 Flash (High)",
+        )
+
 
 class ProtobufAndTimestampTests(unittest.TestCase):
     def test_signed_int64_rejects_negative_duration_and_timestamp(self) -> None:

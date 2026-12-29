@@ -19,8 +19,52 @@ def _new_slot() -> list[Any]:
     return [0, 0, 0, 0, 0, set()]
 
 
+def _record_hit_in_slot(
+    sl: list[Any],
+    speeds_bucket: list[float],
+    root_idx: int,
+    inp: int,
+    cch: int,
+    out: int,
+    tot: int,
+    spd: float | None,
+    ttfts_bucket: list[float] | None = None,
+    ttft: float | None = None,
+) -> None:
+    sl[0] += inp
+    sl[1] += cch
+    sl[2] += out
+    sl[3] += tot
+    sl[4] += 1
+    sl[5].add(root_idx)
+    if spd is not None:
+        speeds_bucket.append(spd)
+    if ttft is not None and ttfts_bucket is not None:
+        ttfts_bucket.append(ttft)
+
+
+def _format_today_slot_labels(
+    day_start: int,
+    count: int,
+    bucket_sec: int,
+    tz_offset: int,
+    tz_info: ZoneInfo | None,
+) -> list[str]:
+    tz_off_sec = tz_offset * 60
+    labels: list[str] = []
+    for s in range(count):
+        slot_ts = day_start + s * bucket_sec
+        if tz_info is not None:
+            dt = datetime.fromtimestamp(slot_ts, tz=tz_info)
+            labels.append(f"{dt.hour:02d}:{dt.minute:02d}")
+        else:
+            rem = (slot_ts - tz_off_sec) % 86400
+            labels.append(f"{rem // 3600:02d}:{(rem % 3600) // 60:02d}")
+    return labels
+
+
 def _build_today_timeline(
-    hits: list[tuple[int, int, int, int, int, int, float | None]],
+    hits: list[tuple[Any, ...]],
     today_str: str,
     req_count: int,
     now_ts: int,
@@ -45,40 +89,19 @@ def _build_today_timeline(
     max_slots = max(1, (next_day_start - 1 - day_start) // bucket_sec + 1)
     count = min(max_slots, max(4 if req_count > 0 else 1, (end_sec - day_start) // bucket_sec + 1))
 
-    tz_off_sec = tz_offset * 60
-    labels: list[str] = []
-    slots: list[list[Any]] = []
-    speeds: list[list[float]] = []
-    for s in range(count):
-        slot_ts = day_start + s * bucket_sec
-        if tz_info is not None:
-            dt = datetime.fromtimestamp(slot_ts, tz=tz_info)
-            labels.append(f"{dt.hour:02d}:{dt.minute:02d}")
-        else:
-            rem = (slot_ts - tz_off_sec) % 86400
-            labels.append(f"{rem // 3600:02d}:{(rem % 3600) // 60:02d}")
-        slots.append(_new_slot())
-        speeds.append([])
-
-    for ts, root_idx, inp, cch, out, tot, spd in hits:
+    labels = _format_today_slot_labels(day_start, count, bucket_sec, tz_offset, tz_info)
+    slots = [_new_slot() for _ in range(count)]
+    speeds: list[list[float]] = [[] for _ in range(count)]
+    ttfts: list[list[float]] = [[] for _ in range(count)]
+    for hit in hits:
+        ts, root_idx, inp, cch, out, tot, spd = hit[:7]
+        ttft = hit[7] if len(hit) > 7 else None
         idx = max(0, min(count - 1, (ts - day_start) // bucket_sec))
-        sl = slots[idx]
-        sl[0] += inp
-        sl[1] += cch
-        sl[2] += out
-        sl[3] += tot
-        sl[4] += 1
-        sl[5].add(root_idx)
-        if spd is not None:
-            speeds[idx].append(spd)
+        _record_hit_in_slot(slots[idx], speeds[idx], root_idx, inp, cch, out, tot, spd, ttfts[idx], ttft)
 
     return {
-        "mode": "today",
-        "bucket_min": bucket_min,
-        "labels": labels,
-        "tooltip_labels": labels,
-        "slots": slots,
-        "speeds": speeds,
+        "mode": "today", "bucket_min": bucket_min, "labels": labels, "tooltip_labels": labels,
+        "slots": slots, "speeds": speeds, "ttfts": ttfts,
         "active_slots": sum(1 for sl in slots if sl[4] > 0),
         "range_str": f"{labels[0]}–{labels[-1]}",
     }
@@ -140,7 +163,7 @@ def _init_rolling_24h_slots(
 
 
 def _build_rolling_24h_timeline(
-    hits: list[tuple[int, int, int, int, int, int, float | None]],
+    hits: list[tuple[Any, ...]],
     end_sec: int,
     tz_offset: int,
     tz_info: ZoneInfo | None = None,
@@ -154,39 +177,26 @@ def _build_rolling_24h_timeline(
         start_sec, safe_end, tz_offset * 60, tz_info
     )
     count = len(slots)
+    ttfts: list[list[float]] = [[] for _ in range(count)]
     if hits and count > 0:
-        first_start = slot_starts[0]
-        last_slot_idx = count - 1
-        for ts, root_idx, inp, cch, out, tot, spd in hits:
+        first_start, last_slot_idx = slot_starts[0], count - 1
+        for hit in hits:
+            ts, root_idx, inp, cch, out, tot, spd = hit[:7]
+            ttft = hit[7] if len(hit) > 7 else None
             idx = max(0, min(last_slot_idx, (ts - first_start) // 3600))
             while idx < last_slot_idx and ts >= slot_starts[idx + 1]:
                 idx += 1
             while idx > 0 and ts < slot_starts[idx]:
                 idx -= 1
-            sl = slots[idx]
-            sl[0] += inp
-            sl[1] += cch
-            sl[2] += out
-            sl[3] += tot
-            sl[4] += 1
-            sl[5].add(root_idx)
-            if spd is not None:
-                speeds[idx].append(spd)
+            _record_hit_in_slot(slots[idx], speeds[idx], root_idx, inp, cch, out, tot, spd, ttfts[idx], ttft)
 
     if count > 1 and safe_end == slot_starts[-1] and slots[-1][4] == 0:
-        slot_starts.pop()
-        axis_labels.pop()
-        tooltip_labels.pop()
-        slots.pop()
-        speeds.pop()
+        for seq in (slot_starts, axis_labels, tooltip_labels, slots, speeds, ttfts):
+            seq.pop()
 
     return {
-        "mode": "rolling24h",
-        "bucket_min": 60,
-        "labels": axis_labels,
-        "tooltip_labels": tooltip_labels,
-        "slots": slots,
-        "speeds": speeds,
+        "mode": "rolling24h", "bucket_min": 60, "labels": axis_labels, "tooltip_labels": tooltip_labels,
+        "slots": slots, "speeds": speeds, "ttfts": ttfts,
         "active_slots": sum(1 for sl in slots if sl[4] > 0),
         "range_str": (
             f"{_format_short_md_hm(start_sec, tz_offset, tz_info)} ~ "

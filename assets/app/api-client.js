@@ -10,8 +10,10 @@
     overview: null,
     heatmap: null,
     conversations: null,
-    drawer: null
+    drawer: null,
+    quota: null
   };
+  var DATA_CHANNELS = ['meta', 'overview', 'heatmap', 'conversations', 'drawer'];
 
   function isAbortError(err) {
     return Boolean(err && err.isAborted === true);
@@ -44,8 +46,7 @@
   }
 
   function abortAllApiChannels() {
-    var keys = Object.keys(channels);
-    for (var i = 0; i < keys.length; i++) abortChannel(keys[i]);
+    for (var i = 0; i < DATA_CHANNELS.length; i++) abortChannel(DATA_CHANNELS[i]);
   }
 
   function parseApiResponse(res, slot) {
@@ -69,9 +70,10 @@
     if (slot.abortedBySupersede) throw makeSupersedeError();
     if (channels[channel] === slot) channels[channel] = null;
 
-    // 统一检测服务端 data_version 漂移：避免外部重建 SQLite 后模型下标错位导致错误计价
+    // 统一检测服务端 data_version 漂移：避免外部重建 SQLite 后模型下标错位导致错误计价（quota 通道与 SQLite 版本无关）
     if (
       channel !== 'meta' &&
+      channel !== 'quota' &&
       body &&
       body.data_version &&
       state.dataVersion &&
@@ -114,13 +116,7 @@
     throw nErr;
   }
 
-  function apiFetchJson(channel, url, timeoutMs) {
-    if (typeof fetch !== 'function') {
-      var noFetch = new Error('当前环境不支持网络请求');
-      noFetch.isNetwork = true;
-      return Promise.reject(noFetch);
-    }
-
+  function openChannelSlot(channel, timeoutMs) {
     abortChannel(channel);
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var slot = {
@@ -141,14 +137,24 @@
         } catch (e) {}
       }, limit);
     }
+    return { slot: slot, limit: limit, controller: controller };
+  }
 
-    var fetchOpts = { method: 'GET', cache: 'no-cache' };
-    if (controller) fetchOpts.signal = controller.signal;
+  function apiFetchJson(channel, url, timeoutMs, fetchOverride) {
+    if (typeof fetch !== 'function') {
+      var noFetch = new Error('当前环境不支持网络请求');
+      noFetch.isNetwork = true;
+      return Promise.reject(noFetch);
+    }
+
+    var opened = openChannelSlot(channel, timeoutMs);
+    var fetchOpts = Object.assign({ method: 'GET', cache: 'no-cache' }, fetchOverride || {});
+    if (opened.controller) fetchOpts.signal = opened.controller.signal;
 
     return fetch(url, fetchOpts)
-      .then(function (res) { return parseApiResponse(res, slot); })
-      .then(function (body) { return validateApiBody(channel, slot, body); })
-      .catch(function (err) { return normalizeApiFetchError(channel, slot, limit, err); });
+      .then(function (res) { return parseApiResponse(res, opened.slot); })
+      .then(function (body) { return validateApiBody(channel, opened.slot, body); })
+      .catch(function (err) { return normalizeApiFetchError(channel, opened.slot, opened.limit, err); });
   }
 
   function fetchMeta(timeoutMs) {
@@ -160,7 +166,7 @@
   }
 
   function fetchHeatmap(opts) {
-    return apiFetchJson('heatmap', UrlB.buildOverviewUrl(opts), App.DATA_TIMEOUT_MS);
+    return apiFetchJson('heatmap', UrlB.buildHeatmapUrl(opts), App.DATA_TIMEOUT_MS);
   }
 
   function fetchConversations(opts) {
@@ -169,6 +175,24 @@
 
   function fetchConversationDetail(convId, rollup, opts) {
     return apiFetchJson('drawer', UrlB.buildConversationDetailUrl(convId, rollup, opts), App.DATA_TIMEOUT_MS);
+  }
+
+  function fetchQuota(timeoutMs) {
+    return apiFetchJson('quota', '/api/quota', timeoutMs || 15000, { cache: 'no-store' });
+  }
+
+  function requestQuotaRefresh(opts) {
+    var o = opts || {};
+    var body = JSON.stringify({
+      async: o.async !== false,
+      force: Boolean(o.force)
+    });
+    return apiFetchJson('quota', '/api/quota/refresh', o.timeoutMs || 25000, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body,
+      cache: 'no-store'
+    });
   }
 
   App.ApiClient = {
@@ -181,14 +205,16 @@
     encodeQueryPairs: UrlB.encodeQueryPairs,
     buildFilterQueryPairs: UrlB.buildFilterQueryPairs,
     buildOverviewUrl: UrlB.buildOverviewUrl,
+    buildHeatmapUrl: UrlB.buildHeatmapUrl,
     buildConversationsUrl: UrlB.buildConversationsUrl,
     buildConversationDetailUrl: UrlB.buildConversationDetailUrl,
-    buildExportConversationsCsvUrl: UrlB.buildExportConversationsCsvUrl,
     fetchMeta: fetchMeta,
     fetchOverview: fetchOverview,
     fetchHeatmap: fetchHeatmap,
     fetchConversations: fetchConversations,
-    fetchConversationDetail: fetchConversationDetail
+    fetchConversationDetail: fetchConversationDetail,
+    fetchQuota: fetchQuota,
+    requestQuotaRefresh: requestQuotaRefresh
   };
   App.isAbortError = isAbortError;
   App.abortAllApiChannels = abortAllApiChannels;

@@ -14,6 +14,11 @@ from collector.core.records import log_stderr
 from collector.core.sqlite_io import close_sqlite_quietly, connect_sqlite_ro_with_retry, fsync_file, replace_file_with_retry
 from collector.ingest.cache_codec import LoadedCacheDoc
 from collector.storage.cache_migration import load_legacy_json_as_parts
+from collector.storage.sqlite_schema import (
+    cleanup_sqlite_sidecars,
+    rollback_sqlite_quietly,
+    unlink_path_quietly,
+)
 
 _CACHE_DDL = (
     "CREATE TABLE IF NOT EXISTS cache_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
@@ -149,12 +154,7 @@ def load_cache_index(out_dir: Path, root_dir: Path, is_default_root: bool) -> Ca
 
 
 def _rollback_quietly(conn: sqlite3.Connection | None) -> None:
-    if conn is None:
-        return
-    try:
-        conn.execute("ROLLBACK")
-    except sqlite3.Error:
-        pass
+    rollback_sqlite_quietly(conn)
 
 
 def _read_payload_chunk(conn: sqlite3.Connection, chunk: list[str], out: dict[str, dict[str, Any]]) -> None:
@@ -177,7 +177,8 @@ def load_cache_payloads(cache_db_path: Path, conv_ids: list[str] | set[str]) -> 
         conn = connect_sqlite_ro_with_retry(cache_db_path, timeout=2.0)
         for off in range(0, len(ids), 500):
             _read_payload_chunk(conn, ids[off : off + 500], out)
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError) as exc:
+        log_stderr(f"[警告] 读取增量缓存载荷失败，部分会话将重新提取 ({cache_db_path.name}: {exc})")
         return out
     finally:
         close_sqlite_quietly(conn)
@@ -207,12 +208,7 @@ def _build_base_cache_meta(root_dir: Path, is_default_root: bool, meta_updates: 
 
 
 def _unlink_quietly(path: Path | None) -> None:
-    if path is None:
-        return
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
+    unlink_path_quietly(path)
 
 
 def _write_cache_rows(
@@ -252,7 +248,9 @@ def apply_cache_delta(
             conn.close()
             conn = None
             fsync_file(tmp_path)
+            cleanup_sqlite_sidecars(cache_db_path)
             replace_file_with_retry(tmp_path, cache_db_path)
+            cleanup_sqlite_sidecars(cache_db_path)
     except BaseException:
         _rollback_quietly(conn)
         raise

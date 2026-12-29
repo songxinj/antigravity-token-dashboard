@@ -22,32 +22,23 @@ from collector.core.sqlite_io import (
 )
 from collector.storage.sqlite_rows import DbPreparedData, prepare_sqlite_rows
 from collector.storage.sqlite_schema import (
+    CONV_INSERT_SQL,
     DB_FILENAME,
     DB_SCHEMA_VERSION,
     MIN_VALID_TS,
+    MODEL_INSERT_SQL,
+    RECORD_INSERT_SQL,
+    TOOL_CALL_INSERT_SQL,
+    TOOL_INSERT_SQL,
+    WORKSPACE_INSERT_SQL,
     _INDEX_DDL,
     _SCHEMA_DDL,
+    cleanup_sqlite_sidecars,
+    unlink_path_quietly,
 )
 
 _HASH_LIST_CHUNK_SIZE = 4096
-
-_INSERT_CONVS_SQL = """
-INSERT INTO conversations (
-    idx, id, id_lower, title, title_lower, workspace, workspace_lower,
-    workspace_path, parent, agent, user_msgs, first_ts, last_ts,
-    ctx_limit, compactions, is_subagent, root_idx, root_id, depth,
-    descendant_count, cur_ctx, peak_ctx, just_compacted, compaction_tokens,
-    sub_max_peak_ctx, orphan, parent_idx, has_regular, all_peak_ctx,
-    total_user_msgs, search_text, max_ctx_pct
-) VALUES (
-    ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?,
-    ?, ?, ?
-)
-"""
+_INSERT_CONVS_SQL = CONV_INSERT_SQL
 
 
 def _update_sha256_compact_json(hasher: Any, obj: Any) -> None:
@@ -104,36 +95,17 @@ def _insert_prepared_tables(conn: sqlite3.Connection, prepared: DbPreparedData) 
     conn.execute("BEGIN")
     conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", prepared.meta_rows)
     if prepared.model_rows:
-        conn.executemany(
-            "INSERT INTO models (idx, name, name_lower, total_tokens, total_requests) VALUES (?, ?, ?, ?, ?)",
-            prepared.model_rows,
-        )
+        conn.executemany(MODEL_INSERT_SQL, prepared.model_rows)
     if prepared.tool_rows:
-        conn.executemany(
-            "INSERT INTO tools (idx, name, name_lower, total_calls, total_tokens, total_dur_s) VALUES (?, ?, ?, ?, ?, ?)",
-            prepared.tool_rows,
-        )
+        conn.executemany(TOOL_INSERT_SQL, prepared.tool_rows)
     if prepared.workspace_rows:
-        conn.executemany(
-            "INSERT INTO workspaces (name, name_lower, workspace_path, rec_count, conv_count, total_tokens) VALUES (?, ?, ?, ?, ?, ?)",
-            prepared.workspace_rows,
-        )
+        conn.executemany(WORKSPACE_INSERT_SQL, prepared.workspace_rows)
     if prepared.conv_rows:
         conn.executemany(_INSERT_CONVS_SQL, prepared.conv_rows)
     if prepared.record_rows:
-        conn.executemany(
-            "INSERT INTO records (seq, ts, conv_idx, root_idx, model_idx, workspace, "
-            "input_tokens, cache_read_tokens, output_tokens, dur_s, kind) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            prepared.record_rows,
-        )
+        conn.executemany(RECORD_INSERT_SQL, prepared.record_rows)
     if prepared.tool_call_rows:
-        conn.executemany(
-            "INSERT INTO tool_calls (seq, ts, conv_idx, root_idx, model_idx, workspace, "
-            "tool_idx, dur_s, status, input_tokens, cache_read_tokens, output_tokens) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            prepared.tool_call_rows,
-        )
+        conn.executemany(TOOL_CALL_INSERT_SQL, prepared.tool_call_rows)
     for idx_sql in _INDEX_DDL:
         conn.execute(idx_sql)
     conn.execute("COMMIT")
@@ -141,11 +113,7 @@ def _insert_prepared_tables(conn: sqlite3.Connection, prepared: DbPreparedData) 
 
 
 def _unlink_quietly(path: Path) -> None:
-    try:
-        if path.exists():
-            path.unlink()
-    except OSError:
-        pass
+    unlink_path_quietly(path)
 
 
 def build_dashboard_sqlite(
@@ -160,7 +128,7 @@ def build_dashboard_sqlite(
     precomputed_tree: dict[str, Any] | None = None,
     content_version: str | None = None,
 ) -> str:
-    """Atomically build `dashboard.sqlite` (schema v3) with fsync and return `data_version`."""
+    """Atomically build `dashboard.sqlite` with fsync and return `data_version`."""
     do_replace = replace_fn or replace_file_with_retry
     db_path.parent.mkdir(parents=True, exist_ok=True)
     version = data_version or compute_data_version(payload, raw_json=raw_json)
@@ -182,7 +150,10 @@ def build_dashboard_sqlite(
         conn.close()
         conn = None
         fsync_file(tmp_path)
+        # Clear stale rollback/WAL sidecars before & after atomic replace to prevent cross-file replay.
+        cleanup_sqlite_sidecars(db_path)
         do_replace(tmp_path, db_path)
+        cleanup_sqlite_sidecars(db_path)
     finally:
         close_sqlite_quietly(conn)
         _unlink_quietly(tmp_path)

@@ -67,7 +67,7 @@
     '</div>';
   }
 
-  function detailHtml(it) {
+  function detailInnerHtml(it) {
     var fmtFull = App.fmtFull;
     var fmtCompact = App.fmtCompact;
     var totTok = it.totalTokens || 0;
@@ -85,11 +85,15 @@
     var statusMain = statusParts.join(' · ');
     var statusSub = '耗时占全部工具 ' + it.durShare.toFixed(1) + '%';
 
-    return '<div class="tools-detail" role="region" aria-label="' + esc(it.name + ' 明细') + '">' +
-      detailCellHtml('输入 Token', fmtCompact(it.input), '占 ' + pctStr(it.input, totTok) + ' · 均 ' + perCall + ' / 次', fmtFull(it.input) + ' Token') +
+    return detailCellHtml('输入 Token', fmtCompact(it.input), '占 ' + pctStr(it.input, totTok) + ' · 均 ' + perCall + ' / 次', fmtFull(it.input) + ' Token') +
       detailCellHtml('缓存读取', fmtCompact(it.cacheRead), '占 ' + pctStr(it.cacheRead, totTok) + cacheHit, fmtFull(it.cacheRead) + ' Token') +
       detailCellHtml('输出 Token', fmtCompact(it.output), '占 ' + pctStr(it.output, totTok), fmtFull(it.output) + ' Token') +
-      detailCellHtml('执行状态与耗时', statusMain, statusSub, statusMain + '（' + statusSub + '）') +
+      detailCellHtml('执行状态与耗时', statusMain, statusSub, statusMain + '（' + statusSub + '）');
+  }
+
+  function detailHtml(it) {
+    return '<div class="tools-detail" role="region" aria-label="' + esc(it.name + ' 明细') + '">' +
+      detailInnerHtml(it) +
     '</div>';
   }
 
@@ -102,6 +106,9 @@
     var fillPct = ctx.maxVal > 0 ? Math.max(val > 0 ? 1.2 : 0, (val / ctx.maxVal) * 100) : 0;
     var open = ctx.openKey === it.key;
     var tag = ctx.showTag ? '<span class="tool-cat-tag">' + esc(it.categoryLabel) + '</span>' : '';
+    var iconHtml = typeof App.getToolCategoryIconSvg === 'function'
+      ? App.getToolCategoryIconSvg(it.categoryKey, 'tools-row-icon')
+      : '';
 
     return '<div class="tools-item' + (open ? ' is-open' : '') + '">' +
       '<div class="tools-tr" role="button" tabindex="0" aria-expanded="' + open +
@@ -109,7 +116,7 @@
         '<span class="tc-rank tabular-nums">' + (idx + 1) + '</span>' +
         '<span class="tc-name">' +
           '<span class="tools-name-row">' +
-            '<span class="tools-dot"></span>' +
+            iconHtml +
             '<span class="tools-name" title="' + esc(it.name) + '">' + esc(it.name) + '</span>' + tag +
           '</span>' +
           '<span class="tools-track" aria-hidden="true"><span class="tools-track-fill" style="width:' + fillPct.toFixed(2) + '%"></span></span>' +
@@ -127,7 +134,7 @@
   function syncBoardHead(listLen, visibleLen, metric) {
     var dom = App.dom;
     var cat = App.state.toolsCategory;
-    if (dom.toolsBoardTitle) dom.toolsBoardTitle.textContent = cat ? (categoryLabel(cat) + ' · 工具排行') : '工具排行';
+    if (dom.toolsBoardTitle) dom.toolsBoardTitle.textContent = cat ? (categoryLabel(cat) + ' · 工具排行榜') : '工具排行榜';
     if (dom.toolsBoardSub) {
       var mLabel = METRIC_LABELS[metric];
       var prefix = /^[A-Za-z]/.test(mLabel) ? '按 ' : '按';
@@ -182,8 +189,47 @@
     dom.toolsBoard.innerHTML = parts.join('');
   }
 
+  function closeBoardItemEl(itemEl) {
+    if (!itemEl) return;
+    itemEl.classList.remove('is-open');
+    var tr = itemEl.querySelector ? itemEl.querySelector('.tools-tr') : null;
+    if (tr) tr.setAttribute('aria-expanded', 'false');
+    var det = itemEl.querySelector ? itemEl.querySelector('.tools-detail') : null;
+    if (det && det.parentNode) det.parentNode.removeChild(det);
+  }
+
+  function toggleToolsBoardDetail(boardEl, rowEl, item, open) {
+    if (!boardEl || !rowEl || !rowEl.parentNode || !rowEl.parentNode.classList) return false;
+    var itemEl = rowEl.parentNode;
+    if (!itemEl.classList.contains('tools-item')) return false;
+    var openItems = boardEl.querySelectorAll ? boardEl.querySelectorAll('.tools-item.is-open') : [];
+    for (var i = 0; i < openItems.length; i++) {
+      if (openItems[i] !== itemEl) closeBoardItemEl(openItems[i]);
+    }
+    if (!open) {
+      closeBoardItemEl(itemEl);
+      return true;
+    }
+    closeBoardItemEl(itemEl);
+    if (!item) return false;
+    itemEl.classList.add('is-open');
+    rowEl.setAttribute('aria-expanded', 'true');
+    if (typeof itemEl.insertAdjacentHTML === 'function') {
+      itemEl.insertAdjacentHTML('beforeend', detailHtml(item));
+    } else if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      var wrap = document.createElement('div');
+      wrap.className = 'tools-detail';
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', item.name + ' 明细');
+      wrap.innerHTML = detailInnerHtml(item);
+      itemEl.appendChild(wrap);
+    }
+    return true;
+  }
+
   App.TOOLS_BOARD_LIMIT = BOARD_LIMIT;
   App.TOOLS_METRIC_LABELS = METRIC_LABELS;
   App.getToolCategoryLabel = categoryLabel;
   App.renderToolsBoard = renderToolsBoard;
+  App.toggleToolsBoardDetail = toggleToolsBoardDetail;
 })(typeof window !== 'undefined' ? window : globalThis);

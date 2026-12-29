@@ -10,7 +10,13 @@ else
   SCRIPT_SOURCE="$0"
 fi
 
+LINK_HOPS=0
 while [ -L "$SCRIPT_SOURCE" ]; do
+  LINK_HOPS=$((LINK_HOPS + 1))
+  if [ "$LINK_HOPS" -gt 40 ]; then
+    echo "[ERROR] Too many symbolic link levels resolving script path." >&2
+    exit 1
+  fi
   LINK_DIR="$(cd -P -- "$(dirname -- "$SCRIPT_SOURCE")" && pwd)"
   LINK_TARGET="$(readlink -- "$SCRIPT_SOURCE" 2>/dev/null || readlink "$SCRIPT_SOURCE")"
   case "$LINK_TARGET" in
@@ -37,7 +43,6 @@ if [ -z "$PY_CMD" ]; then
 fi
 
 PORT="${PORT:-8765}"
-BASE_URL="http://127.0.0.1:${PORT}"
 
 open_url() {
   os_name="$(uname -s 2>/dev/null || echo unknown)"
@@ -57,7 +62,7 @@ open_url() {
     "$PY_CMD" -B -m webbrowser "$1" </dev/null >/dev/null 2>&1 || echo "[INFO] Open in browser: $1"
   elif [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
     if command -v xdg-open >/dev/null 2>&1; then
-      xdg-open "$1" </dev/null >/dev/null 2>&1 &
+      nohup xdg-open "$1" </dev/null >/dev/null 2>&1 &
     else
       "$PY_CMD" -B -m webbrowser "$1" </dev/null >/dev/null 2>&1 || echo "[INFO] Open in browser: $1"
     fi
@@ -66,101 +71,38 @@ open_url() {
   fi
 }
 
-echo "[INFO] Checking local dashboard status on ${BASE_URL} ..."
 set +e
-"$PY_CMD" -B - "$PORT" <<'PY' >/dev/null 2>&1
-import http.client as h
-import json
-import socket
-import sys
-
-raw_port = sys.argv[1]
-if not (raw_port.isascii() and raw_port.isdigit() and not raw_port.startswith('0')):
-    sys.exit(3)
-p = int(raw_port)
-if not (1 <= p <= 65535):
-    sys.exit(3)
-
-c = h.HTTPConnection('127.0.0.1', p, timeout=0.5)
-try:
-    c.connect()
-    connected = True
-except OSError:
-    connected = False
-
-if connected:
-    try:
-        c.sock.settimeout(2.0)
-        c.request('GET', '/api/health')
-        r = c.getresponse()
-        body = r.read(4096)
-        d = json.loads(body.decode('utf-8')) if r.status == 200 else {}
-        if r.status == 200 and d.get('ok') is True and d.get('app')=='antigravity-token-dashboard':
-            sys.exit(0)
-        sys.exit(2)
-    except SystemExit:
-        raise
-    except Exception:
-        sys.exit(2)
-    finally:
-        c.close()
-c.close()
-
-s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-try:
-    if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
-        try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        except OSError:
-            pass
-    else:
-        try:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        except OSError:
-            pass
-    s.bind(('127.0.0.1', p))
-except OSError:
-    sys.exit(2)
-finally:
-    s.close()
-sys.exit(10)
-PY
+PORT="$PORT" "$PY_CMD" -B -m server_core.launcher_probe >/dev/null 2>&1
 PROBE_ERR=$?
 set -e
 
 if [ "$PROBE_ERR" -eq 3 ]; then
   echo "[ERROR] Invalid PORT value: '${PORT}'. Expected an integer between 1 and 65535." >&2
   exit 1
-elif [ "$PROBE_ERR" -eq 2 ]; then
+fi
+
+BASE_URL="http://127.0.0.1:${PORT}"
+echo "[INFO] Checking local dashboard status on ${BASE_URL} ..."
+
+if [ "$PROBE_ERR" -eq 2 ]; then
   echo "[ERROR] 127.0.0.1:${PORT} is already in use by another process (not Antigravity Token Dashboard)." >&2
   echo "[ERROR] Please free port ${PORT} or run with PORT=<other_port> ./refresh.sh" >&2
   exit 1
 elif [ "$PROBE_ERR" -eq 0 ]; then
   echo "[INFO] Local dashboard server is already running on ${BASE_URL}."
   echo "[INFO] Triggering POST /api/sync ..."
-  for attempt in 1 2 3 4; do
-    set +e
-    "$PY_CMD" -B -c "import sys,json,http.client as h; c=h.HTTPConnection('127.0.0.1',int(sys.argv[1]),timeout=180); c.request('POST','/api/sync',b'',{'Content-Length':'0','Content-Type':'application/json'}); r=c.getresponse(); raw=r.read(1048576); st=r.status; c.close(); d=(json.loads(raw.decode('utf-8','replace')) if st in (200,422) else {}); empty_def=(st==422 and d.get('code')=='MISSING_DEFAULT_ROOT'); print('[INFO] /api/sync HTTP 200 (mode={0}, records={1}, elapsed={2}ms, cache={3}/{4})'.format(d.get('mode','incremental'), d.get('records','?'), d.get('elapsed_ms', d.get('duration_ms','?')), d.get('cache_hits','?'), d.get('cache_misses','?'))) if st==200 else (print('[INFO] No local Antigravity conversation directory detected yet; opening dashboard in empty mode.') if empty_def else print('[INFO] /api/sync HTTP {0}'.format(st))); sys.exit(0 if (st==200 or empty_def) else (2 if st==409 else 1))" "$PORT"
-    err=$?
-    set -e
-    if [ "$err" -eq 0 ]; then
-      open_url "${BASE_URL}/"
-      exit 0
-    elif [ "$err" -eq 2 ] && [ "$attempt" -lt 4 ]; then
-      echo "[INFO] Sync already in progress, waiting 0.5s before retry (${attempt}/3)..."
-      sleep 0.5 2>/dev/null || sleep 1
-      continue
-    elif [ "$err" -eq 2 ]; then
-      echo "[INFO] Sync still in progress on server; opening dashboard."
-      open_url "${BASE_URL}/"
-      exit 0
-    else
-      echo "[ERROR] Failed to refresh running server via /api/sync (exit code ${err})." >&2
-      exit "$err"
-    fi
-  done
+  set +e
+  PORT="$PORT" "$PY_CMD" -B -m server_core.launcher_probe --sync
+  SYNC_ERR=$?
+  set -e
+  if [ "$SYNC_ERR" -eq 0 ]; then
+    open_url "${BASE_URL}/"
+    exit 0
+  fi
+  echo "[ERROR] Failed to refresh running server via /api/sync (exit code ${SYNC_ERR})." >&2
+  exit "$SYNC_ERR"
 elif [ "$PROBE_ERR" -ne 10 ]; then
-  echo "[ERROR] Failed to probe local port ${PORT} (exit code ${PROBE_ERR}). Check TMPDIR/TEMP permissions." >&2
+  echo "[ERROR] Failed to probe local port ${PORT} (exit code ${PROBE_ERR}). Check Python/TMPDIR permissions." >&2
   exit 1
 fi
 

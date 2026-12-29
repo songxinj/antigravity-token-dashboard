@@ -292,6 +292,169 @@ class ServerCacheLockAndPostGuardTests(ServerHttpBase):
         self.assertEqual(len(backups), 1)
         self.assertIn("损坏", captured.getvalue())
 
+    def test_p1_settings_transient_read_lock_never_clobbers_existing_config(self) -> None:
+        ssettings.save_settings(self.out_dir, {"pricing": {"currency": "CNY", "rate": 7.25}, "ui": {"theme": "dark"}})
+        with (
+            mock.patch.object(ssettings, "read_file_bytes_with_retry", side_effect=sc.TransientFileLockError("locked")),
+            mock.patch("sys.stderr", io.StringIO()),
+        ):
+            st, hdrs, _ = self._req(
+                "POST",
+                "/api/settings",
+                body=b'{"ui":{"theme":"light"}}',
+                headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+            )
+        self.assertEqual(st, 503)
+        self.assertEqual(hdrs.get("retry-after"), "1")
+        exists, persisted = ssettings.read_settings(self.out_dir)
+        self.assertTrue(exists)
+        self.assertEqual(persisted["pricing"]["currency"], "CNY")
+        self.assertEqual(persisted["pricing"]["rate"], 7.25)
+        self.assertEqual(persisted["ui"]["theme"], "dark")
+
+    def test_p1_startup_syncing_health_and_cross_site_guard(self) -> None:
+        self.httpd.startup_syncing = True
+        try:
+            st, _, raw = self._req("GET", "/api/health")
+            self.assertEqual(st, 200)
+            self.assertEqual(json.loads(raw.decode("utf-8")), {"ok": True, "app": server.APP_ID, "starting": True})
+            st_cs, _, _ = self._req("GET", "/api/health", headers={"Sec-Fetch-Site": "cross-site"})
+            self.assertEqual(st_cs, 403)
+        finally:
+            self.httpd.startup_syncing = False
+
+    def test_request_guards_duplicate_headers_and_strict_content_length(self) -> None:
+        from email.message import Message
+        from server_core import request_guards as rguards
+
+        msg_dup_cl = Message()
+        msg_dup_cl.add_header("Content-Length", "0")
+        msg_dup_cl.add_header("Content-Length", "10")
+        self.assertEqual(rguards.read_bounded_request_body(msg_dup_cl, io.BytesIO(b""), max_body_bytes=64)[0], 400)
+
+        msg_multi_te = Message()
+        msg_multi_te.add_header("Transfer-Encoding", "identity")
+        msg_multi_te.add_header("Transfer-Encoding", "chunked")
+        self.assertEqual(rguards.read_bounded_request_body(msg_multi_te, io.BytesIO(b""), max_body_bytes=64)[0], 413)
+
+        for bad_cl in ("1_0", "+10", "-1"):
+            self.assertEqual(
+                rguards.read_bounded_request_body({"Content-Length": bad_cl}, io.BytesIO(b""), max_body_bytes=64)[0],
+                400,
+                msg=bad_cl,
+            )
+
+        msg_dup_host = Message()
+        msg_dup_host.add_header("Host", "127.0.0.1:8765")
+        msg_dup_host.add_header("Host", "evil.example")
+        self.assertFalse(rguards.is_allowed_loopback_headers(msg_dup_host, 8765))
+
+    def test_rwlock_upgrade_underflow_and_catalog_transient_failure_no_poison(self) -> None:
+        from server_core.pricing import catalog as pcat
+
+        rw = sreload.ReadWriteLock()
+        with self.assertRaises(RuntimeError):
+            rw.release_read()
+        with self.assertRaises(RuntimeError):
+            rw.release_write()
+        with rw.read():
+            with self.assertRaises(RuntimeError):
+                rw.acquire_write()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cat_js = Path(tmp) / "pricing-catalog.js"
+            cat_js.write_text(
+                "/*PRICING_CATALOG_JSON_START*/\n"
+                '{"openRouterModelsUrl":"https://openrouter.ai/api/v1/models",'
+                '"openRouterRules":[{"all":["poison"],"candidates":["vendor/poison-ok"]}]}\n'
+                "/*PRICING_CATALOG_JSON_END*/\n",
+                encoding="utf-8",
+            )
+            saved_snap = pcat._CACHED_SNAPSHOT
+            try:
+                with mock.patch.object(pcat, "CATALOG_PATH", cat_js):
+                    pcat._CACHED_SNAPSHOT = None
+                    with (
+                        mock.patch.object(pcat, "read_file_bytes_and_stat_with_retry", side_effect=PermissionError("busy")),
+                        mock.patch("sys.stderr", io.StringIO()),
+                    ):
+                        self.assertEqual(pcat.resolve_openrouter_candidates("poison"), [])
+                    self.assertIsNone(pcat._CACHED_SNAPSHOT)
+                    self.assertEqual(pcat.resolve_openrouter_candidates("poison"), ["vendor/poison-ok"])
+            finally:
+                pcat._CACHED_SNAPSHOT = saved_snap
+
+    def test_api_cache_byte_budget_singleflight_overload_503_and_heatmap_route(self) -> None:
+        from server_core import api_cache as sac
+
+        cache = sac.ApiResponseCache(max_entries=10, max_single_bytes=100, max_total_bytes=150)
+        e1 = sac.CachedApiResponse('"1"', "application/json", (), b"a" * 80, None)
+        e2 = sac.CachedApiResponse('"2"', "application/json", (), b"b" * 80, None)
+        e_big = sac.CachedApiResponse('"3"', "application/json", (), b"c" * 120, None)
+        cache.put(("k_big",), e_big)
+        self.assertIsNone(cache.get(("k_big",)))
+        cache.put(("k1",), e1)
+        cache.put(("k2",), e2)
+        self.assertIsNone(cache.get(("k1",)))
+        self.assertIsNotNone(cache.get(("k2",)))
+        self.assertLessEqual(cache.stats()["bytes"], 150)
+
+        sf = sac.SingleFlight()
+        calls = {"n": 0}
+        barrier = threading.Barrier(3)
+
+        def slow_fn() -> int:
+            calls["n"] += 1
+            time.sleep(0.05)
+            return 42
+
+        results: list[int] = []
+
+        def worker() -> None:
+            barrier.wait()
+            results.append(sf.do(("same",), slow_fn))
+
+        threads = [threading.Thread(target=worker) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=3.0)
+        self.assertEqual(results, [42, 42, 42])
+        self.assertEqual(calls["n"], 1)
+
+        # Overload 503 non-blocking rejection
+        tiny = server.DashboardHTTPServer(
+            ("127.0.0.1", 0), server.DashboardHandler, out_dir=self.out_dir, max_connections=1
+        )
+        tiny_port = int(tiny.server_address[1])
+        tiny_thread = threading.Thread(target=tiny.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        tiny_thread.start()
+        try:
+            with socket.create_connection(("127.0.0.1", tiny_port), timeout=2.0) as held:
+                held.sendall(f"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{tiny_port}\r\n\r\n".encode("ascii"))
+                held.recv(4096)
+                with socket.create_connection(("127.0.0.1", tiny_port), timeout=2.0) as second:
+                    second.settimeout(1.0)
+                    raw_503 = second.recv(4096)
+                self.assertIn(b"503 Service Unavailable", raw_503)
+                self.assertIn(b"Connection: close", raw_503)
+        finally:
+            tiny.shutdown()
+            tiny.server_close()
+            tiny_thread.join(timeout=2.0)
+
+        # Lightweight /api/heatmap route works with fallback to query_overview and caches with ETag/304
+        st_hm, hdrs_hm, raw_hm = self._req("GET", "/api/heatmap?preset=all&tz_offset=-480")
+        self.assertEqual(st_hm, 200)
+        hm_body = json.loads(raw_hm.decode("utf-8"))
+        self.assertTrue(hm_body["ok"])
+        self.assertIn("heatmap", hm_body)
+        self.assertNotIn("trend", hm_body)
+        etag_hm = hdrs_hm.get("etag") or ""
+        self.assertTrue(etag_hm)
+        st_hm304, _, _ = self._req("GET", "/api/heatmap?preset=all&tz_offset=-480", headers={"If-None-Match": etag_hm})
+        self.assertEqual(st_hm304, 304)
+
 
 if __name__ == "__main__":
     unittest.main()

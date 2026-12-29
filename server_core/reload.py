@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from server_core.cache import file_stat_sig, read_file_bytes_with_retry
+from server_core.cache import file_stat_sig, read_file_bytes_and_stat_with_retry
 from server_core.reload_graph import (  # noqa: F401
     COLLECTOR_SUBMODULE_ORDER,
     collect_package_dirs,
@@ -57,7 +57,9 @@ class ReadWriteLock:
             if self._writer_active and self._writer_thread == tid:
                 return
             cur_depth = self._reader_threads.get(tid, 0)
-            if cur_depth <= 1:
+            if cur_depth <= 0:
+                raise RuntimeError("release_read called by thread without holding read lock")
+            if cur_depth == 1:
                 self._reader_threads.pop(tid, None)
             else:
                 self._reader_threads[tid] = cur_depth - 1
@@ -71,6 +73,8 @@ class ReadWriteLock:
             if self._writer_active and self._writer_thread == tid:
                 self._writer_depth += 1
                 return
+            if self._reader_threads.get(tid, 0) > 0:
+                raise RuntimeError("Cannot upgrade read lock to write lock on the same thread")
             self._writers_waiting += 1
             try:
                 while self._writer_active or self._readers > 0:
@@ -80,9 +84,14 @@ class ReadWriteLock:
                 self._writer_depth = 1
             finally:
                 self._writers_waiting -= 1
+                if self._writers_waiting == 0 and not self._writer_active:
+                    self._cond.notify_all()
 
     def release_write(self) -> None:
+        tid = threading.get_ident()
         with self._cond:
+            if not self._writer_active or self._writer_thread != tid or self._writer_depth <= 0:
+                raise RuntimeError("release_write called by thread without holding write lock")
             self._writer_depth -= 1
             if self._writer_depth == 0:
                 self._writer_active = False
@@ -107,6 +116,7 @@ class ReadWriteLock:
 
 
 MODULE_RWLOCK = ReadWriteLock()
+_ACTIVE_HOT_MOD_NAME: str | None = None
 
 
 class CompiledCollectBundle(NamedTuple):
@@ -116,6 +126,7 @@ class CompiledCollectBundle(NamedTuple):
     pkg_dir: Path
     compiled_submods: tuple[tuple[str, Path, Any], ...]
     pkg_dirs: tuple[tuple[str, Path], ...] = ()
+    actual_sig: tuple[tuple[str, int, int], ...] = ()
 
 
 def collect_watch_sig(
@@ -150,26 +161,31 @@ def compile_isolated_collect_sources(
     *,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> CompiledCollectBundle:
-    """Read, AST-analyze, and compile `collect.py` + `collector/**/*.py` outside `MODULE_RWLOCK`."""
-    sig_hash = hashlib.sha256(repr(sig).encode("utf-8")).hexdigest()[:16]
-    mod_name = f"_collect_hot_{sig_hash}"
-
-    main_source = read_file_bytes_with_retry(path, sleep_fn=sleep_fn).decode("utf-8")
-    main_code = compile(main_source, str(path), "exec")
+    """Read, AST-analyze, and compile `collect.py` + `collector/**/*.py` atomically outside `MODULE_RWLOCK`."""
+    main_raw, main_mtime, main_size = read_file_bytes_and_stat_with_retry(path, sleep_fn=sleep_fn)
+    main_code = compile(main_raw.decode("utf-8"), str(path), "exec")
+    sig_items: list[tuple[str, int, int]] = [(path.name, main_mtime, main_size)]
 
     pkg_dir = path.parent / "collector"
     py_files = iter_collector_py_files(pkg_dir)
     if not py_files:
-        return CompiledCollectBundle(mod_name, path, main_code, pkg_dir, (), ())
+        actual_sig = tuple(sig_items)
+        sig_hash = hashlib.sha256(repr(actual_sig).encode("utf-8")).hexdigest()[:16]
+        return CompiledCollectBundle(f"_collect_hot_{sig_hash}", path, main_code, pkg_dir, (), (), actual_sig)
 
     parsed_raw: dict[str, tuple[bool, Path, ast.Module, Any]] = {}
     for sub_path in py_files:
         fqname, is_pkg = module_fqname(pkg_dir, sub_path)
-        src = read_file_bytes_with_retry(sub_path, sleep_fn=sleep_fn).decode("utf-8")
-        tree = ast.parse(src, filename=str(sub_path))
+        sub_raw, sub_mtime, sub_size = read_file_bytes_and_stat_with_retry(sub_path, sleep_fn=sleep_fn)
+        rel_posix = sub_path.relative_to(pkg_dir).as_posix()
+        sig_items.append((f"collector/{rel_posix}", sub_mtime, sub_size))
+        tree = ast.parse(sub_raw.decode("utf-8"), filename=str(sub_path))
         code_obj = compile(tree, str(sub_path), "exec")
         parsed_raw[fqname] = (is_pkg, sub_path, tree, code_obj)
 
+    actual_sig = tuple(sig_items)
+    sig_hash = hashlib.sha256(repr(actual_sig).encode("utf-8")).hexdigest()[:16]
+    mod_name = f"_collect_hot_{sig_hash}"
     all_fqnames = set(parsed_raw.keys())
     entries: dict[str, tuple[bool, Path, Any, set[str]]] = {
         fq: (is_pkg, sub_path, code_obj, extract_collector_deps(fq, is_pkg, tree, all_fqnames))
@@ -177,7 +193,7 @@ def compile_isolated_collect_sources(
     }
     ordered_submods = tuple(toposort_collector_modules(entries))
     pkg_dirs = collect_package_dirs(pkg_dir, py_files)
-    return CompiledCollectBundle(mod_name, path, main_code, pkg_dir, ordered_submods, pkg_dirs)
+    return CompiledCollectBundle(mod_name, path, main_code, pkg_dir, ordered_submods, pkg_dirs, actual_sig)
 
 
 def _register_package_shells(bundle: CompiledCollectBundle) -> set[str]:
@@ -228,6 +244,7 @@ def _rollback_collector_modules(mod_name: str, saved_pkg_mods: dict[str, Any], h
 
 def exec_compiled_collect_module(bundle: CompiledCollectBundle) -> Any:
     """Execute pre-compiled collect bundle atomically under `MODULE_RWLOCK.write()`."""
+    global _ACTIVE_HOT_MOD_NAME
     with MODULE_RWLOCK.write():
         had_submods = bool(bundle.compiled_submods)
         saved_pkg_mods: dict[str, Any] = {}
@@ -249,11 +266,14 @@ def exec_compiled_collect_module(bundle: CompiledCollectBundle) -> Any:
             exec(bundle.main_code, module.__dict__)
             if not callable(getattr(module, "run_collect", None)):
                 raise AttributeError("collect.py 缺少可调用的 run_collect 函数")
-        except Exception:
+        except BaseException:
             _rollback_collector_modules(bundle.mod_name, saved_pkg_mods, had_submods)
             raise
 
-        sys.modules.pop(bundle.mod_name, None)
+        prev_hot = _ACTIVE_HOT_MOD_NAME
+        if prev_hot and prev_hot != bundle.mod_name:
+            sys.modules.pop(prev_hot, None)
+        _ACTIVE_HOT_MOD_NAME = bundle.mod_name
         return module
 
 

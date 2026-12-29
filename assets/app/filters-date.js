@@ -109,7 +109,8 @@
     input.addEventListener('blur', function (e) {
       if (!state.raw) return;
       var next = e.relatedTarget;
-      if (next && (dom.datePresetGroup.contains(next) || next === dom.resetFiltersBtn)) {
+      if (next && pop && pop.contains(next)) return;
+      if (next && ((dom.datePresetGroup && dom.datePresetGroup.contains(next)) || next === dom.resetFiltersBtn)) {
         setDateInvalid(side, false);
         syncDateControlsUI();
         return;
@@ -187,6 +188,7 @@
     var calBtn = side === 'start' ? dom.startDateBtn : dom.endDateBtn;
     var pop = side === 'start' ? dom.startCalPopover : dom.endCalPopover;
     var popName = side === 'start' ? 'startCal' : 'endCal';
+    if (!wrap || !input || !calBtn || !pop) return;
 
     wrap.addEventListener('click', function (e) { e.stopPropagation(); });
     pop.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -204,8 +206,6 @@
 
   App.setDateInvalid = setDateInvalid;
   App.syncDateControlsUI = syncDateControlsUI;
-  App.commitDateValue = commitDateValue;
-  App.handleDateInputSubmit = handleDateInputSubmit;
   App.applyDatePreset = applyDatePreset;
   App.bindDateField = bindDateField;
 })(typeof window !== 'undefined' ? window : globalThis);

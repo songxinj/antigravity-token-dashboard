@@ -16,6 +16,19 @@
     return cnt;
   }
 
+  function isValidTtftSample(v) {
+    return v !== null && v !== undefined && v !== '' && typeof v !== 'boolean' && isFinite(Number(v)) && Number(v) > 0;
+  }
+
+  function countValidTtftSamples(ttfts) {
+    if (!Array.isArray(ttfts)) return 0;
+    var cnt = 0;
+    for (var i = 0; i < ttfts.length; i++) {
+      if (isValidTtftSample(ttfts[i])) cnt += 1;
+    }
+    return cnt;
+  }
+
   function buildDrawerBadges(isRootView, isOrphan, hasSubs, totalDesc, depth, agent) {
     var badges = [];
     if (isRootView) {
@@ -29,6 +42,12 @@
     return badges;
   }
 
+  function getModelCostKey(modelIdx, name) {
+    return (typeof modelIdx === 'number' && isFinite(modelIdx) && modelIdx >= 0)
+      ? modelIdx
+      : ('name:' + String(name || 'unknown'));
+  }
+
   function computePerModelCostSummary(entries) {
     var input = 0;
     var cache = 0;
@@ -40,7 +59,8 @@
       var e = entries[i];
       var price = App.getEffectiveModelPrice(e.name);
       var c = App.calcModelCostUsd(e.input, e.cache_read, e.output, price);
-      perModelCost.set(e.modelIdx, c);
+      var key = e.costKey !== undefined ? e.costKey : getModelCostKey(e.modelIdx, e.name);
+      perModelCost.set(key, c);
       input += c.input;
       cache += c.cache;
       output += c.output;
@@ -64,6 +84,9 @@
 
   App.isValidSpeedSample = isValidSpeedSample;
   App.countValidSpeedSamples = countValidSpeedSamples;
+  App.isValidTtftSample = isValidTtftSample;
+  App.countValidTtftSamples = countValidTtftSamples;
   App.buildDrawerBadges = buildDrawerBadges;
+  App.getModelCostKey = getModelCostKey;
   App.computePerModelCostSummary = computePerModelCostSummary;
 })(typeof window !== 'undefined' ? window : globalThis);

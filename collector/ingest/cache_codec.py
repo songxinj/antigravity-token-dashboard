@@ -46,6 +46,7 @@ def _hydrate_records_list(
                 int(r[4]),
                 r[5],
                 int(r[6]) if len(r) >= 7 else KIND_REGULAR,
+                float(r[7]) if len(r) >= 8 else 0.0,
             )
         )
     return raw_records
@@ -151,20 +152,15 @@ def _intern_str(val: str, table: list[str], idx_map: dict[str, int]) -> int:
     return idx
 
 
-def _extracted_to_cache_entry(
-    fp: list[Any],
+def _build_compact_tables(
     extracted: ExtractedConversation,
-    *,
-    fallback_meta_ts: int = 0,
-) -> dict[str, Any]:
-    """Serialize an ExtractedConversation into a compact string-indexed cache entry."""
+) -> tuple[list[str], list[list[Any]], list[str], list[list[Any]]]:
     model_table: list[str] = []
     model_idx_map: dict[str, int] = {}
     compact_records = [
-        [r.ts, _intern_str(r.model, model_table, model_idx_map), r.inp, r.cache_read, r.out, r.dur_s, r.kind]
+        [r.ts, _intern_str(r.model, model_table, model_idx_map), r.inp, r.cache_read, r.out, r.dur_s, r.kind, r.ttft_s]
         for r in extracted.raw_records
     ]
-
     tool_table: list[str] = []
     tool_idx_map: dict[str, int] = {}
     compact_tools = [
@@ -180,7 +176,17 @@ def _extracted_to_cache_entry(
         ]
         for tc in extracted.raw_tools
     ]
+    return model_table, compact_records, tool_table, compact_tools
 
+
+def _extracted_to_cache_entry(
+    fp: list[Any],
+    extracted: ExtractedConversation,
+    *,
+    fallback_meta_ts: int = 0,
+) -> dict[str, Any]:
+    """Serialize an ExtractedConversation into a compact string-indexed cache entry."""
+    model_table, compact_records, tool_table, compact_tools = _build_compact_tables(extracted)
     trunc_first, computed_len = _truncate_first_user_for_cache(extracted.first_user_content)
     eff_clean_len = max(computed_len, int(getattr(extracted, "first_user_clean_len", 0) or 0))
     entry: dict[str, Any] = {

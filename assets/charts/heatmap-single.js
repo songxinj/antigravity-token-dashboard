@@ -46,7 +46,9 @@
     for (var c = 0; c < geom.nC; c++) {
       var val = parsed.vals[c];
       var cx = geom.padL + (c + 0.5) * geom.step;
-      var band = String(Math.min(3, Math.floor(c / 6)));
+      var band = typeof H.resolveBandIndex === 'function'
+        ? H.resolveBandIndex(c, geom.bandSize, geom.bandCount)
+        : (geom.bandSize > 0 ? String(Math.min(geom.bandCount - 1, Math.floor(c / geom.bandSize))) : null);
       var fill = (val > 0 && parsed.maxVal > 0)
         ? H.lerpColor(0.04 + 0.96 * Math.pow(val / parsed.maxVal, 0.62), pal.stops)
         : pal.zeroFill;
@@ -94,8 +96,10 @@
       },
       function (tip, idx) {
         var cName = String(tipCfg.cols[idx]).trim();
-        var hourTxt = /^\d{1,2}$/.test(cName) ? (cName.padStart(2, '0') + ':00') : String(tipCfg.cols[idx]);
-        addTipTitle(tip, (tipCfg.dayLabel ? (tipCfg.dayLabel + ' ') : '') + hourTxt);
+        var colLabel = typeof tipCfg.formatColLabel === 'function'
+          ? tipCfg.formatColLabel(tipCfg.cols[idx], idx)
+          : (/^\d{1,2}$/.test(cName) ? (cName.padStart(2, '0') + ':00') : String(tipCfg.cols[idx]));
+        addTipTitle(tip, (tipCfg.dayLabel ? (tipCfg.dayLabel + ' ') : '') + colLabel);
         var v = tipCfg.vals[idx];
         var pct = tipCfg.total > 0 ? (v / tipCfg.total) * 100 : 0;
         var shareTxt = (tipCfg.total > 0 && v > 0) ? (' (' + (pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%') + ')') : '';
@@ -132,9 +136,12 @@
     var padL = computeLeftPad(scale, formatFn, vbW, 10);
     var plotW = Math.max(60, vbW - padL - 10);
     var plotH = Math.max(60, vbH - padT - 26);
+    var bandSize = opts && Number(opts.bandSize) > 0 ? Math.floor(Number(opts.bandSize)) : (opts && opts.bandSize === 0 ? 0 : 6);
+    var bandCount = opts && Number(opts.bandCount) > 0 ? Math.floor(Number(opts.bandCount)) : (bandSize > 0 ? Math.max(1, Math.ceil(cols.length / bandSize)) : 0);
     var geom = {
       vbW: vbW, vbH: vbH, padL: padL, padT: padT, plotW: plotW, plotH: plotH,
-      yBase: padT + plotH, nC: cols.length, step: plotW / cols.length, scaleMax: scale.max
+      yBase: padT + plotH, nC: cols.length, step: plotW / cols.length, scaleMax: scale.max,
+      bandSize: bandSize, bandCount: bandCount
     };
 
     var svg = createResponsiveSvg(vbW, vbH);
@@ -150,8 +157,9 @@
       cols: cols, vals: parsed.vals, total: parsed.total, fills: fills,
       dayLabel: opts && opts.dayLabel ? String(opts.dayLabel) : '',
       rawFormatOpt: rawFormatOpt, tooltipFormatOpt: opts && typeof opts.tooltipFormat === 'function' ? opts.tooltipFormat : null,
+      formatColLabel: opts && typeof opts.formatColLabel === 'function' ? opts.formatColLabel : null,
       unit: opts && opts.unit ? String(opts.unit) : '',
-      metricLabel: opts && opts.metricLabel ? String(opts.metricLabel) : 'Token 用量',
+      metricLabel: opts && opts.metricLabel ? String(opts.metricLabel) : '数值',
       secVals: opts && Array.isArray(opts.secondaryValues) ? opts.secondaryValues : null,
       secLabel: opts && opts.secondaryLabel ? String(opts.secondaryLabel) : '',
       secUnit: opts && opts.secondaryUnit ? String(opts.secondaryUnit) : '',

@@ -3,6 +3,44 @@
   'use strict';
   var App = global.AgyApp = global.AgyApp || {};
   var dom = App.dom;
+  var activeKpiTip = null;
+
+  function syncKpiTooltips() {
+    var root = document.getElementById('kpiGrid');
+    var tooltip = global.Charts && global.Charts.tooltip;
+    if (!root || !tooltip) return;
+    // Shared metric helpers also render outside the overview. Only replace native
+    // titles within KPI cards, leaving the chart's own hover targets untouched.
+    root.querySelectorAll('.kpi-card [title]').forEach(function (el) {
+      el.dataset.kpiTip = el.title;
+      el.removeAttribute('title');
+    });
+    if (root.dataset.tipsBound) return;
+    root.dataset.tipsBound = '1';
+    root.addEventListener('pointerover', function (evt) {
+      if (!evt || evt.pointerType === 'touch' || !evt.target || typeof evt.target.closest !== 'function') return;
+      var target = evt.target.closest('[data-kpi-tip], .kpi-card .kpi-exact');
+      if (!target || target === activeKpiTip) return;
+      var card = typeof target.closest === 'function' ? target.closest('.kpi-card') : null;
+      var heading = card && typeof card.querySelector === 'function' ? card.querySelector('.kpi-title') : null;
+      var detail = (target.dataset && target.dataset.kpiTip) || target.textContent;
+      if (!heading || !detail) return;
+      tooltip.show(evt, target, function (tip, tokens, h) {
+        h.title(tip, heading.textContent, detail, tokens.muted);
+      }, function () { activeKpiTip = null; });
+      activeKpiTip = target;
+    });
+    root.addEventListener('pointermove', function (evt) {
+      if (activeKpiTip) tooltip.move(evt.clientX, evt.clientY);
+    });
+    root.addEventListener('pointerout', function (evt) {
+      if (!activeKpiTip) return;
+      var related = evt && evt.relatedTarget;
+      if (!related || typeof activeKpiTip.contains !== 'function' || !activeKpiTip.contains(related)) {
+        tooltip.hide();
+      }
+    });
+  }
 
   var DELTA_SVG_UP =
     '<svg class="delta-ico" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -146,6 +184,34 @@
     );
   }
 
+  function formatTtft(seconds) {
+    if (!(seconds > 0)) return '—';
+    if (seconds < 0.001) return '<1 ms';
+    return seconds < 1 ? Math.round(seconds * 1000) + ' ms' : seconds.toFixed(2) + ' s';
+  }
+
+  function renderTtftCard(agg, prev) {
+    if (!dom.kpiValTtft) return;
+    var count = agg.ttftSamples || 0;
+    var valid = count > 0 && agg.ttftP50 > 0;
+    dom.kpiValTtft.textContent = valid ? formatTtft(agg.ttftP50) : '—';
+    setSubText(dom.kpiSubTtft, valid
+      ? 'P90 ' + formatTtft(agg.ttftP90) + ' · ' + App.fmtFull(count) + ' 次'
+      : '暂无首 Token 计时');
+    dom.kpiValTtft.title = valid && agg.reqCount > 0
+      ? '首 Token 延迟中位数 · 计时覆盖 ' + (count / agg.reqCount * 100).toFixed(1) + '%'
+      : '暂无首 Token 计时';
+
+    if (valid && prev && prev.ttftP50 !== null && prev.ttftP50 !== undefined && prev.ttftP50 > 0) {
+      setVolumeDeltaBadge(dom.kpiDeltaTtft, agg.ttftP50, prev.ttftP50, prev, formatTtft);
+    } else if (dom.kpiDeltaTtft) {
+      dom.kpiDeltaTtft.hidden = true;
+      dom.kpiDeltaTtft.innerHTML = '';
+      dom.kpiDeltaTtft.title = '';
+      dom.kpiDeltaTtft.className = 'kpi-delta tabular-nums';
+    }
+  }
+
   function renderSpeedKpiCard(agg, prev) {
     if (!dom.kpiValSpeed) return;
     var fmtFull = App.fmtFull;
@@ -153,18 +219,13 @@
     var fmtSpeedNum = App.fmtSpeedNum;
     var hasSpeed = (agg.speedSampleCount || 0) > 0 && agg.speedWeighted !== null && agg.speedWeighted !== undefined && isFinite(agg.speedWeighted);
 
-    if (hasSpeed) dom.kpiValSpeed.innerHTML = fmtSpeedNum(agg.speedWeighted) + '<span class="kpi-unit">tok/s</span>';
+    if (hasSpeed) dom.kpiValSpeed.innerHTML = App.escapeHtml(fmtSpeedNum(agg.speedWeighted)) + '<span class="kpi-unit">tok/s</span>';
     else dom.kpiValSpeed.textContent = '—';
 
     dom.kpiValSpeed.title = hasSpeed
       ? ('加权平均输出速度 ' + fmtSpeed(agg.speedWeighted) + '（有效输出 ' + fmtFull(agg.speedValidOutSum) + ' / 总耗时 ' + App.fmtDuration(agg.speedValidDurSum) + '）')
       : '当前筛选范围无有效输出速度样本';
 
-    if (dom.kpiExactSpeed) {
-      var avgDurTxt = agg.speedAvgDur !== null && agg.speedAvgDur !== undefined ? (agg.speedAvgDur.toFixed(1) + ' s') : '—';
-      dom.kpiExactSpeed.textContent = hasSpeed ? ('均耗时 ' + avgDurTxt) : '';
-      dom.kpiExactSpeed.classList.toggle('is-empty', !hasSpeed);
-    }
 
     if (hasSpeed && prev && prev.speedWeighted !== null && prev.speedWeighted !== undefined && prev.speedWeighted > 0) {
       setVolumeDeltaBadge(dom.kpiDeltaSpeed, agg.speedWeighted, prev.speedWeighted, prev, fmtSpeed);
@@ -179,9 +240,9 @@
       var covTxt = (agg.reqCount > 0 && isFinite(agg.speedCoverage)) ? (agg.speedCoverage.toFixed(0) + '%') : '0%';
       setSubText(
         dom.kpiSubSpeed,
-        hasSpeed ? ('P50 ' + fmtSpeedNum(agg.speedP50) + ' · P90 ' + fmtSpeedNum(agg.speedP90)) : '暂无有效速度样本',
+        hasSpeed ? ('中位 ' + fmtSpeedNum(agg.speedP50) + ' · P90 ' + fmtSpeedNum(agg.speedP90)) : '暂无有效速度样本',
         hasSpeed
-          ? ('P50 ' + fmtSpeed(agg.speedP50) + ' · P90 ' + fmtSpeed(agg.speedP90) + ' · 覆盖 ' + covTxt + '（' + fmtFull(agg.speedSampleCount) + ' / ' + fmtFull(agg.reqCount) + '），点击查看详情')
+          ? ('中位数 ' + fmtSpeed(agg.speedP50) + ' · P90 ' + fmtSpeed(agg.speedP90) + ' · 覆盖 ' + covTxt + '（' + fmtFull(agg.speedSampleCount) + ' / ' + fmtFull(agg.reqCount) + '）')
           : '当前筛选范围暂无 dur > 0 的有效速度样本'
       );
     }
@@ -192,6 +253,12 @@
     var fmtFull = App.fmtFull;
     var pctStr = App.pctStr;
 
+    if (dom.tokenTrack) {
+      dom.tokenTrack.innerHTML = [agg.totalInput, agg.totalCache, agg.totalOutput].map(function (amount) {
+        var share = agg.totalTokens > 0 ? amount / agg.totalTokens * 100 : 0;
+        return '<i style="width:' + share.toFixed(4) + '%"></i>';
+      }).join('');
+    }
     setDualMetric(dom.kpiValInput, dom.kpiExactInput, agg.totalInput);
     setVolumeDeltaBadge(dom.kpiDeltaInput, agg.totalInput, prev ? prev.totalInput : 0, prev, fmtTok);
     setSubText(dom.kpiSubInput, '占总量 ' + pctStr(agg.totalInput, agg.totalTokens));
@@ -222,10 +289,9 @@
 
     setDualMetric(dom.kpiValTotal, dom.kpiExactTotal, agg.totalTokens);
     setVolumeDeltaBadge(dom.kpiDeltaTotal, agg.totalTokens, prev ? prev.totalTokens : 0, prev, fmtTok);
-    dom.kpiSubTotal.innerHTML =
-      '<span class="mix"><i style="background:var(--c-input)"></i>输入 <strong>' + pctStr(agg.totalInput, agg.totalTokens) + '</strong></span>' +
-      '<span class="mix"><i style="background:var(--c-cache)"></i>缓存 <strong>' + pctStr(agg.totalCache, agg.totalTokens) + '</strong></span>' +
-      '<span class="mix"><i style="background:var(--c-output)"></i>输出 <strong>' + pctStr(agg.totalOutput, agg.totalTokens) + '</strong></span>';
+    setSubText(dom.kpiSubTotal, agg.rootConvCount
+      ? '每会话平均 ' + fmtCompact(Math.round(agg.totalTokens / agg.rootConvCount)) + ' Token'
+      : '暂无会话');
     dom.kpiSubTotal.title = 'Token 构成：输入 ' + fmtFull(agg.totalInput) + ' · 缓存读取 ' + fmtFull(agg.totalCache) + ' · 输出 ' + fmtFull(agg.totalOutput);
 
     setDualMetric(dom.kpiValRequests, dom.kpiExactRequests, agg.reqCount);
@@ -242,19 +308,22 @@
 
     var rateText = (agg.cacheRate * 100).toFixed(1) + '%';
     dom.kpiValCacheRate.textContent = rateText;
-    dom.kpiValCacheRate.title = 'cache_read / (input + cache_read) = ' + rateText;
+    dom.kpiValCacheRate.title = '缓存读取 ÷（输入 + 缓存读取）= ' + rateText;
     setRateDeltaBadge(dom.kpiDeltaCacheRate, agg.cacheRate, prev ? prev.cacheRate : 0, agg.totalInput + agg.totalCache, prev ? (prev.totalInput + prev.totalCache) : 0, prev);
     setSubText(
       dom.kpiSubCacheRate,
-      '缓存 ' + fmtCompact(agg.totalCache) + ' / 非输出 ' + fmtCompact(agg.totalInput + agg.totalCache),
+      '命中 ' + fmtCompact(agg.totalCache) + ' / ' + fmtCompact(agg.totalInput + agg.totalCache),
       '缓存读取 ' + fmtFull(agg.totalCache) + ' / (输入 + 缓存读取) ' + fmtFull(agg.totalInput + agg.totalCache)
     );
 
     renderBreakdownKpiCards(agg, prev, fmtTok);
     renderSpeedKpiCard(agg, prev);
+    renderTtftCard(agg, prev);
+    syncKpiTooltips();
   }
 
   App.setDualMetric = setDualMetric;
+  App.formatTtft = formatTtft;
   App.setSubText = setSubText;
   App.DELTA_SVG_UP = DELTA_SVG_UP;
   App.DELTA_SVG_DOWN = DELTA_SVG_DOWN;

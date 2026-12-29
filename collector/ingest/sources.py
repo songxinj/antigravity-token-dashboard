@@ -15,6 +15,7 @@ from collector.core.records import (
     log_stderr,
 )
 from collector.ingest.native_collect import coerce_native_extraction, collect_native_db_raw
+from collector.ingest.native_incremental import _fn_accepts_kwarg
 from collector.ingest.native_tools import merge_fallback_tool_calls
 from collector.ingest.transcript import _collect_transcript_raw_with_compactions
 
@@ -73,21 +74,16 @@ def _invoke_native_collector(
     prev_inc_state: dict[str, Any] | None = None,
 ) -> NativeDbExtraction:
     kwargs: dict[str, Any] = {"need_first_user": need_first_user, "fallback_meta_ts": fallback_meta_ts}
-    if max_valid_ts is not None:
+    if max_valid_ts is not None and _fn_accepts_kwarg(collect_fn, "max_valid_ts"):
         kwargs["max_valid_ts"] = max_valid_ts
-    if prev_inc_state is not None:
+    if (
+        prev_inc_state is not None
+        and _fn_accepts_kwarg(collect_fn, "prev_extracted")
+        and _fn_accepts_kwarg(collect_fn, "prev_inc_state")
+    ):
         kwargs["prev_extracted"] = prev_extracted
         kwargs["prev_inc_state"] = prev_inc_state
-    try:
-        raw = collect_fn(db_path, conv_id, transcript_path, **kwargs)
-    except TypeError:
-        kwargs.pop("prev_extracted", None)
-        kwargs.pop("prev_inc_state", None)
-        try:
-            raw = collect_fn(db_path, conv_id, transcript_path, **kwargs)
-        except TypeError:
-            kwargs.pop("max_valid_ts", None)
-            raw = collect_fn(db_path, conv_id, transcript_path, **kwargs)
+    raw = collect_fn(db_path, conv_id, transcript_path, **kwargs)
     return coerce_native_extraction(raw)
 
 
@@ -286,7 +282,7 @@ def _extract_single_conversation(
                 used_meta_ts=state.used_meta_ts,
                 ctx_limit=res.ctx_limit,
                 compactions=res.compactions,
-                raw_tools=list(res.raw_tools) if res.raw_tools else state.tools,
+                raw_tools=list(res.raw_tools),
                 model_ctx_limits=getattr(res, "model_ctx_limits", None) or None,
                 first_user_clean_len=getattr(res, "first_user_clean_len", 0),
                 inc_state=getattr(res, "inc_state", None) if (allow_inc and not state.any_failed and tr_ok) else None,
