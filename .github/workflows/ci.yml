@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      include_macos:
+        description: "Also run macOS runner (may queue on GitHub hosted arm64 capacity)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11"]
         include:
           - os: ubuntu-24.04
@@ -36,6 +42,63 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Verify cross-platform script line endings
+        shell: python
+        run: |
+          from pathlib import Path
+          sh = Path("refresh.sh").read_bytes()
+          bat = Path("refresh.bat").read_bytes()
+          assert b"\r\n" not in sh, "refresh.sh must use LF line endings"
+          assert b"\r\n" in bat, "refresh.bat must use CRLF line endings"
+          print("Line endings OK")
+
+      - name: Python syntax check
+        shell: python
+        run: |
+          import py_compile
+          from pathlib import Path
+          files = sorted(
+              p for p in Path(".").rglob("*.py")
+              if "__pycache__" not in p.parts
+          )
+          for f in files:
+              py_compile.compile(str(f), doraise=True)
+          print(f"Compiled {len(files)} Python files cleanly")
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Node.js syntax check
+        shell: python
+        run: |
+          import subprocess
+          from pathlib import Path
+          files = sorted(Path("assets").rglob("*.js"))
+          for f in files:
+              subprocess.run(["node", "--check", str(f)], check=True)
+          print(f"Checked {len(files)} JS files cleanly")
+
+      - name: Run frontend unit & UI tests
+        run: node --test tests/test_frontend.mjs tests/test_frontend_ui.mjs
+
+  test-macos:
+    name: Test (macos-latest / Py 3.11)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_macos
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
