@@ -254,16 +254,20 @@ class QuotaServiceUnitTests(unittest.TestCase):
             win_proc.killed = True
             return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
 
+        expected_grp = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        expected_no_win = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         with (
             mock.patch.object(os, "name", "nt"),
+            mock.patch.object(subprocess, "CREATE_NEW_PROCESS_GROUP", expected_grp, create=True),
+            mock.patch.object(subprocess, "CREATE_NO_WINDOW", expected_no_win, create=True),
             mock.patch.object(subprocess, "Popen", side_effect=fake_win_popen),
             mock.patch.object(subprocess, "run", side_effect=fake_taskkill),
         ):
             with self.assertRaises(subprocess.TimeoutExpired):
                 squota_parse.run_agy_usage("/fake/agy", runner=subprocess.run, timeout=0.2)
 
-        expected_grp = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         self.assertTrue(int(win_popen_kwargs["creationflags"]) & expected_grp)
+        self.assertTrue(int(win_popen_kwargs["creationflags"]) & expected_no_win)
         self.assertEqual(win_popen_kwargs["shell"], False)
         self.assertIs(win_popen_kwargs["stdin"], subprocess.DEVNULL)
         self.assertEqual(win_taskkill_calls, [["taskkill", "/T", "/F", "/PID", "43210"]])
@@ -623,7 +627,7 @@ class QuotaHttpEndpointTests(ServerPricingBase):
         self.assertEqual(st_ok, 200)
         self.assertEqual(hdrs_ok.get("cache-control"), "no-store")
         self.assertTrue(json.loads(raw_ok.decode("utf-8"))["refreshing"])
-        m_ref.assert_called_once_with(self.out_dir, async_mode=True, force=True)
+        m_ref.assert_called_once_with(self.out_dir.resolve(), async_mode=True, force=True)
 
         # settings.py persists ui.quotaCollapsed boolean and strips non-bool
         saved = ssettings.save_settings(self.out_dir, {"ui": {"quotaCollapsed": True}})
